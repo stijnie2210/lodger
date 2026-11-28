@@ -1,0 +1,132 @@
+package cloud
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Engine interface {
+	Name() string
+	Offer(ctx context.Context) (Offer, error)
+	Machines(ctx context.Context) ([]Machine, error)
+	Machine(ctx context.Context, id string) (Machine, error)
+	Create(ctx context.Context, spec Spec) (Machine, error)
+	Delete(ctx context.Context, id string) error
+}
+
+type Offer struct {
+	Images   []Image   `json:"images"`
+	Sizes    []Size    `json:"sizes"`
+	Networks []Network `json:"networks"`
+	Keys     []SSHKey  `json:"keys"`
+	Quota    Quota     `json:"quota"`
+}
+
+type Image struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	User        string `json:"user"`
+	CPU         int    `json:"cpu"`
+	MemoryMB    int    `json:"memoryMB"`
+}
+
+type Size struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	CPU      int    `json:"cpu"`
+	MemoryMB int    `json:"memoryMB"`
+	Fits     bool   `json:"fits"`
+}
+
+type Reach string
+
+const (
+	ReachPublic  Reach = "public"
+	ReachPrivate Reach = "private"
+	ReachNone    Reach = "none"
+)
+
+type Network struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Reach   Reach  `json:"reach"`
+	FreeIPs int    `json:"freeIPs"`
+	Usable  bool   `json:"usable"`
+	Problem string `json:"problem,omitempty"`
+}
+
+type SSHKey struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Source string `json:"source"`
+	Public string `json:"public"`
+}
+
+type Limit struct {
+	Used      float64 `json:"used"`
+	Max       float64 `json:"max"`
+	Unlimited bool    `json:"unlimited"`
+}
+
+func (l Limit) Left() float64 {
+	if l.Unlimited {
+		return -1
+	}
+	return l.Max - l.Used
+}
+
+func (l Limit) Allows(extra float64) bool {
+	return l.Unlimited || l.Used+extra <= l.Max
+}
+
+type Quota struct {
+	CPU      Limit `json:"cpu"`
+	MemoryMB Limit `json:"memoryMB"`
+	VMs      Limit `json:"vms"`
+}
+
+type Spec struct {
+	Name      string `json:"name"`
+	ImageID   string `json:"imageId"`
+	SizeID    string `json:"sizeId"`
+	NetworkID string `json:"networkId"`
+	KeyID     string `json:"keyId"`
+}
+
+type Status string
+
+const (
+	StatusQueued   Status = "queued"
+	StatusStarting Status = "starting"
+	StatusRunning  Status = "running"
+	StatusStopping Status = "stopping"
+	StatusStopped  Status = "stopped"
+	StatusFailed   Status = "failed"
+	StatusUnknown  Status = "unknown"
+	StatusDeleted  Status = "deleted"
+)
+
+type Address struct {
+	IP      string `json:"ip"`
+	Version int    `json:"version"`
+	Reach   Reach  `json:"reach"`
+	Network string `json:"network"`
+}
+
+type Machine struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Status     Status    `json:"status"`
+	EngineInfo string    `json:"engineInfo"`
+	CPU        int       `json:"cpu"`
+	MemoryMB   int       `json:"memoryMB"`
+	Image      string    `json:"image"`
+	User       string    `json:"user"`
+	Addresses  []Address `json:"addresses"`
+	Created    time.Time `json:"created"`
+	Access     Access    `json:"access"`
+}
