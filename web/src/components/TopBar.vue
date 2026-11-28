@@ -38,8 +38,8 @@ function fill(l: Limit): number {
           </dd>
         </div>
       </dl>
-      <RouterLink to="/new" class="button new">
-        <Plus :size="20" aria-hidden="true" />New machine
+      <RouterLink to="/new" class="button new" aria-label="New machine">
+        <Plus :size="20" aria-hidden="true" /><span class="long">New machine</span><span class="short" aria-hidden="true">New</span>
       </RouterLink>
     </div>
   </header>
@@ -73,13 +73,25 @@ function fill(l: Limit): number {
 .fill.high { background: #F4A483; }
 .bar :focus-visible { outline-color: #fff; }
 .new { margin-left: 4px; }
+.short { display: none; }
 .engine + .new, .mark + .new { margin-left: auto; }
 
 @media (max-width: 760px) {
-  .inner { padding-top: 12px; padding-bottom: 12px; gap: 12px 20px; }
-  .quota { order: 3; width: 100%; margin: 0; }
+  .inner { padding-top: 12px; padding-bottom: 12px; gap: 10px 20px; }
+  .quota { order: 3; width: 100%; margin: 0; gap: 20px; }
   .track { width: 100%; }
   .meter { flex: 1; }
   .new { margin-left: auto; }
+}
+@media (max-width: 560px) {
+  .inner { min-height: 0; }
+  .engine { display: none; }
+  .mark { font-size: 24px; }
+  .new { min-height: 40px; padding: 0 14px; }
+  .long { display: none; }
+  .short { display: inline; }
+  .meter { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; font-size: 13px; }
+  .meter dd { flex: 1; }
+  .track { margin-top: 4px; }
 }
 </style>

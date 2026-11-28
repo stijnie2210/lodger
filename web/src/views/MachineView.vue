@@ -9,6 +9,7 @@ import type { Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
 import StatusLine from '../components/StatusLine.vue'
 import { useNow } from '../useNow'
+import { copyText } from '../clipboard'
 import { usePoll } from '../usePoll'
 
 const props = defineProps<{ id: string }>()
@@ -68,18 +69,11 @@ const access = computed(() => machine.value?.access)
 async function copy() {
   const cmd = access.value?.command
   if (!cmd) return
-  try {
-    await navigator.clipboard.writeText(cmd)
-  } catch {
-    const range = document.createRange()
-    const el = document.getElementById('ssh-command')
-    if (!el) return
-    range.selectNodeContents(el)
-    const sel = window.getSelection()
-    sel?.removeAllRanges()
-    sel?.addRange(range)
-    document.execCommand('copy')
+  if (!(await copyText(cmd))) {
+    announcement.value = 'Copying failed. Select the command and copy it yourself.'
+    return
   }
+  announcement.value = 'SSH command copied.'
   copied.value = true
   window.setTimeout(() => (copied.value = false), 2000)
 }
@@ -152,7 +146,7 @@ async function remove() {
 
           <template v-if="machine.status === 'failed'">
             <p class="failed-text">
-              {{ statusLine(machine) }}. Lodger can't fix this from your side: delete the machine and create it again,
+              {{ statusLine(machine) }}. Lodger can't repair a failed boot: delete the machine and create it again,
               or ask your provider to look at it.
             </p>
           </template>

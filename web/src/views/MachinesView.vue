@@ -1,26 +1,54 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, Plus, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, Check, Copy, Plus, RefreshCw } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
-import { ago, memory, reachText, settled, size } from '../format'
+import { ago, memory, reachText, settled, size, statusLine } from '../format'
 import { refreshOffer, shared } from '../state'
 import type { Address, Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
 import StatusLine from '../components/StatusLine.vue'
 import { useNow } from '../useNow'
 import { usePoll } from '../usePoll'
+import { copyText } from '../clipboard'
 
 const router = useRouter()
 const machines = ref<Machine[] | null>(null)
 const error = ref('')
 const now = useNow()
+const announcement = ref('')
+const copiedId = ref('')
+let seen = new Map<string, string>()
+
+function announceChanges(list: Machine[]) {
+  const first = seen.size === 0
+  const next = new Map(list.map((m) => [m.id, `${m.status}:${m.progress.current}`]))
+  if (!first) {
+    const changed = list.filter((m) => seen.has(m.id) && seen.get(m.id) !== next.get(m.id))
+    if (changed.length) announcement.value = changed.map((m) => `${m.name}: ${statusLine(m)}`).join('. ')
+  }
+  seen = next
+}
+
+async function copyCommand(m: Machine) {
+  if (!m.access.command) return
+  if (await copyText(m.access.command)) {
+    copiedId.value = m.id
+    announcement.value = `SSH command for ${m.name} copied.`
+    window.setTimeout(() => {
+      if (copiedId.value === m.id) copiedId.value = ''
+    }, 2000)
+  } else {
+    announcement.value = 'Copying failed. Open the machine and copy the command there.'
+  }
+}
 
 const poll = usePoll(async () => {
   try {
     const list = await api.machines()
     const wasBusy = machines.value?.some((m) => !settled(m.status)) ?? false
     machines.value = list.filter((m) => m.status !== 'deleted')
+    announceChanges(machines.value)
     error.value = ''
     const busy = machines.value.some((m) => !settled(m.status))
     if (wasBusy && !busy) refreshOffer()
@@ -60,6 +88,7 @@ function open(m: Machine, event: MouseEvent) {
 
 <template>
   <div class="page">
+    <p class="visually-hidden" aria-live="polite">{{ announcement }}</p>
     <div class="head">
       <h1 class="title">Machines</h1>
       <p v-if="machines?.length" class="muted count">{{ count }}</p>
@@ -97,6 +126,18 @@ function open(m: Machine, event: MouseEvent) {
           <div class="progress">
             <RouteLine :progress="m.progress" :status="m.status" />
             <StatusLine :machine="m" :now="now" />
+            <div v-if="m.status === 'running' && m.access.command" class="door">
+              <code class="mono">{{ m.access.command }}</code>
+              <button
+                type="button"
+                class="copy"
+                :aria-label="`Copy SSH command for ${m.name}`"
+                @click="copyCommand(m)"
+              >
+                <Check v-if="copiedId === m.id" :size="16" aria-hidden="true" />
+                <Copy v-else :size="16" aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <div class="where">
             <template v-if="primary(m)">
@@ -168,6 +209,20 @@ function open(m: Machine, event: MouseEvent) {
 .progress { display: grid; gap: 10px; max-width: 420px; }
 
 .addr { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+
+.door { display: flex; align-items: stretch; max-width: 100%; border: 1px solid var(--ink); justify-self: start; }
+.door code { padding: 6px 10px; font-size: 14px; overflow-wrap: anywhere; min-width: 0; }
+.copy {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  min-height: 36px;
+  border: 0;
+  border-left: 1px solid var(--ink);
+  background: var(--label);
+  cursor: pointer;
+}
+.copy:hover { background: var(--hall); }
 
 @media (max-width: 1080px) {
   .columns { display: none; }

@@ -41,7 +41,7 @@ export function statusLine(m: Machine, now = Date.now()): string {
   const label = stage?.label.toLowerCase() ?? ''
   switch (m.status) {
     case 'queued':
-      return 'Waiting for a host'
+      return 'Queued, waiting for a host'
     case 'starting':
       return stage?.at ? `${stage.label}, started ${ago(stage.at, now)}` : stage?.label ?? 'Starting'
     case 'running':

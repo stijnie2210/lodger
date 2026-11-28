@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, ArrowLeft, Globe, KeyRound, Lock, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, Ban, Globe, KeyRound, Lock, RefreshCw } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
 import { memory, size as sizeText } from '../format'
 import { refreshOffer, shared } from '../state'
@@ -15,6 +15,17 @@ const errors = reactive<Record<string, string>>({})
 const general = ref('')
 const busy = ref(false)
 const nameTouched = ref(false)
+
+api
+  .machines()
+  .then((list) => {
+    if (form.name) return
+    const taken = new Set(list.map((m) => m.name))
+    let n = 1
+    while (taken.has(`machine-${n}`)) n++
+    form.name = `machine-${n}`
+  })
+  .catch(() => {})
 
 const offer = computed(() => shared.offer)
 const keys = computed(() => offer.value?.keys ?? [])
@@ -61,8 +72,7 @@ function freeLine(n: Network): string {
 }
 
 const nameHint = computed(() => {
-  if (!form.name) return 'Lowercase letters, digits and dashes. It also becomes the hostname.'
-  return namePattern.test(form.name) ? 'Also the hostname.' : ''
+  return 'Lowercase letters, digits and dashes. It also becomes the hostname.'
 })
 
 watch(
@@ -88,7 +98,17 @@ const usage = computed(() => {
   return `Uses ${cpu} and ${mem} left in your quota.`
 })
 
-const ready = computed(() => Boolean(form.imageId && form.sizeId && form.networkId && form.keyId))
+const ready = computed(() => Boolean(form.name && form.imageId && form.sizeId && form.networkId && form.keyId))
+
+const missing = computed(() => {
+  const gaps: string[] = []
+  if (!form.name) gaps.push('a name')
+  if (!form.imageId) gaps.push('an image')
+  if (!form.sizeId) gaps.push('a size')
+  if (!form.networkId) gaps.push('a network')
+  if (!form.keyId) gaps.push('an SSH key')
+  return gaps.length ? `Still needs ${gaps.join(', ')}.` : ''
+})
 
 async function focusField(field: string) {
   await nextTick()
@@ -154,7 +174,6 @@ async function submit() {
             spellcheck="false"
             autocapitalize="off"
             maxlength="63"
-            placeholder="web-2"
             :aria-invalid="errors.name ? 'true' : undefined"
             aria-describedby="name-help"
             @blur="checkName"
@@ -227,7 +246,8 @@ async function submit() {
               />
               <span class="reach-icon" :class="n.reach" aria-hidden="true">
                 <Globe v-if="n.reach === 'public'" :size="20" />
-                <Lock v-else :size="20" />
+                <Lock v-else-if="n.reach === 'private'" :size="20" />
+                <Ban v-else :size="20" />
               </span>
               <span class="option-text">
                 <span class="option-name">{{ n.name }}</span>
@@ -275,9 +295,10 @@ async function submit() {
             <div><dt>Key</dt><dd>{{ key?.label ?? 'Not chosen' }}</dd></div>
             <div><dt>Log in as</dt><dd class="mono">{{ image?.user || 'root' }}</dd></div>
           </dl>
-          <button class="button create" type="submit" :disabled="!ready || busy">
+          <button class="button create" type="submit" :disabled="!ready || busy" :aria-describedby="missing ? 'create-missing' : undefined">
             {{ busy ? 'Creating machine…' : 'Create machine' }}
           </button>
+          <p v-if="missing" id="create-missing" class="small missing">{{ missing }}</p>
           <p class="muted small usage">{{ usage }}</p>
         </div>
       </aside>
@@ -391,6 +412,7 @@ legend { padding: 0; margin-bottom: 12px; }
 .facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .create { width: 100%; justify-content: center; min-height: 52px; font-size: 17px; }
 .usage { margin-top: -6px; }
+.missing { color: var(--route-ink); font-weight: 600; margin-top: -6px; }
 
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
