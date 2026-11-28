@@ -26,6 +26,7 @@ type Config struct {
 type Engine struct {
 	ctrl *goca.Controller
 	home string
+	user string
 }
 
 func ConfigFromEnv() Config {
@@ -51,7 +52,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{ctrl: goca.NewController(client), home: cfg.Home}, nil
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user}, nil
 }
 
 func readAuth(path string) (string, string, error) {
@@ -133,15 +134,19 @@ func (e *Engine) imageNames(ctx context.Context) map[string]string {
 	return names
 }
 
-func (e *Engine) Machines(ctx context.Context) ([]cloud.Machine, error) {
-	pool, err := e.ctrl.VMs().InfoExtendedContext(ctx)
+func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error) {
+	who := parameters.PoolWhoMine
+	if all {
+		who = parameters.PoolWhoAll
+	}
+	pool, err := e.ctrl.VMs().InfoExtendedContext(ctx, who)
 	if err != nil {
 		return nil, fmt.Errorf("listing machines: %w", err)
 	}
 	names := e.imageNames(ctx)
 	out := make([]cloud.Machine, 0, len(pool.VMs))
 	for i := range pool.VMs {
-		out = append(out, machine(&pool.VMs[i], names))
+		out = append(out, machine(&pool.VMs[i], names, e.user))
 	}
 	return out, nil
 }
@@ -158,7 +163,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(v, e.imageNames(ctx)), nil
+	return machine(v, e.imageNames(ctx), e.user), nil
 }
 
 func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {

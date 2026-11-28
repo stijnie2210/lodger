@@ -11,7 +11,7 @@ var ErrNotFound = errors.New("not found")
 type Engine interface {
 	Name() string
 	Offer(ctx context.Context) (Offer, error)
-	Machines(ctx context.Context) ([]Machine, error)
+	Machines(ctx context.Context, all bool) ([]Machine, error)
 	Machine(ctx context.Context, id string) (Machine, error)
 	Create(ctx context.Context, spec Spec) (Machine, error)
 	Delete(ctx context.Context, id string) error
@@ -128,6 +128,8 @@ type Machine struct {
 	User       string    `json:"user"`
 	Addresses  []Address `json:"addresses"`
 	Created    time.Time `json:"created"`
+	Owner      string    `json:"owner"`
+	Mine       bool      `json:"mine"`
 	Access     Access    `json:"access"`
 	Progress   Progress  `json:"progress"`
 }

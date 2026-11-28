@@ -118,3 +118,13 @@ func TestServesSPA(t *testing.T) {
 		t.Errorf("unknown api: %d", rec.Code)
 	}
 }
+
+func TestScopeParameter(t *testing.T) {
+	h := newTestServer(t)
+	var mine, all []cloud.Machine
+	json.Unmarshal(do(h, "GET", "/api/machines", "", nil).Body.Bytes(), &mine)
+	json.Unmarshal(do(h, "GET", "/api/machines?scope=all", "", nil).Body.Bytes(), &all)
+	if len(all) <= len(mine) {
+		t.Errorf("scope=all should show more than mine: %d vs %d", len(all), len(mine))
+	}
+}

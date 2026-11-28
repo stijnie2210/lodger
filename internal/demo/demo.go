@@ -18,6 +18,8 @@ type entry struct {
 	failAt    int
 }
 
+const demoUser = "you"
+
 var stageStarts = [...]time.Duration{0, 2 * time.Second, 5 * time.Second, 9 * time.Second}
 
 type Engine struct {
@@ -53,17 +55,18 @@ func New(home string, now func() time.Time) *Engine {
 		now = time.Now
 	}
 	e := &Engine{now: now, home: home, nextID: 100, nextIP: 10, machines: map[string]*entry{}}
-	e.seed(cloud.Spec{Name: "db-1", ImageID: "3", SizeID: "l", NetworkID: "12"}, 9*24*time.Hour, -1)
+	e.seed(cloud.Spec{Name: "db-1", ImageID: "3", SizeID: "l", NetworkID: "12"}, 9*24*time.Hour, -1).machine.Owner = "alex"
 	e.seed(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"}, 48*time.Hour, -1)
 	e.seed(cloud.Spec{Name: "ci-runner", ImageID: "1", SizeID: "s", NetworkID: "14"}, 3*time.Hour, cloud.StageBooting)
 	return e
 }
 
-func (e *Engine) seed(spec cloud.Spec, age time.Duration, failAt int) {
+func (e *Engine) seed(spec cloud.Spec, age time.Duration, failAt int) *entry {
 	en := e.add(spec)
 	en.createdAt = e.now().Add(-age)
 	en.machine.Created = en.createdAt
 	en.failAt = failAt
+	return en
 }
 
 func (e *Engine) Name() string { return "Demo" }
@@ -86,6 +89,7 @@ func (e *Engine) add(spec cloud.Spec) *entry {
 		Image:    img.Name,
 		User:     img.User,
 		Created:  e.now(),
+		Owner:    demoUser,
 	}
 	e.nextIP++
 	switch spec.NetworkID {
@@ -106,6 +110,7 @@ var engineInfo = [...]string{"PENDING", "ACTIVE PROLOG", "ACTIVE BOOT", "ACTIVE 
 
 func (e *Engine) view(en *entry) cloud.Machine {
 	m := en.machine
+	m.Mine = m.Owner == demoUser
 	age := e.now().Sub(en.createdAt)
 	current := cloud.StageQueued
 	for i, start := range stageStarts {
@@ -185,13 +190,15 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 	return e.offer(), nil
 }
 
-func (e *Engine) Machines(ctx context.Context) ([]cloud.Machine, error) {
+func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.reap()
 	out := make([]cloud.Machine, 0, len(e.machines))
 	for _, en := range e.machines {
-		out = append(out, e.view(en))
+		if all || en.machine.Owner == demoUser {
+			out = append(out, e.view(en))
+		}
 	}
 	slices.SortFunc(out, func(a, b cloud.Machine) int { return b.Created.Compare(a.Created) })
 	return out, nil

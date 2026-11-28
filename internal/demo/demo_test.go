@@ -85,7 +85,7 @@ func TestRejectsMacOnlyNetworkAndQuota(t *testing.T) {
 
 func TestSeededFailure(t *testing.T) {
 	e := New(t.TempDir(), nil)
-	ms, _ := e.Machines(context.Background())
+	ms, _ := e.Machines(context.Background(), false)
 	var failed *cloud.Machine
 	for i := range ms {
 		if ms[i].Name == "ci-runner" {
@@ -94,5 +94,19 @@ func TestSeededFailure(t *testing.T) {
 	}
 	if failed == nil || failed.Status != cloud.StatusFailed || !failed.Progress.Failed || failed.Progress.Current != cloud.StageBooting {
 		t.Fatalf("%+v", failed)
+	}
+}
+
+func TestScope(t *testing.T) {
+	e := New(t.TempDir(), nil)
+	mine, _ := e.Machines(context.Background(), false)
+	all, _ := e.Machines(context.Background(), true)
+	if len(mine) != 2 || len(all) != 3 {
+		t.Fatalf("mine=%d all=%d", len(mine), len(all))
+	}
+	for _, m := range mine {
+		if !m.Mine || m.Owner != "you" {
+			t.Errorf("%+v", m)
+		}
 	}
 }

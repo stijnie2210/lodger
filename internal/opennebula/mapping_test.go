@@ -65,9 +65,15 @@ func TestMachine(t *testing.T) {
 	var v vm.VM
 	load(t, "vm.xml", &v)
 
-	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"})
+	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"}, "tenant")
 	if m.Status != cloud.StatusRunning || m.CPU != 2 || m.MemoryMB != 4096 || m.User != "ubuntu" || m.Image != "Ubuntu 26.04" {
 		t.Errorf("machine: %+v", m)
+	}
+	if m.Owner != "tenant" || !m.Mine {
+		t.Errorf("owner: %q mine=%v", m.Owner, m.Mine)
+	}
+	if other := machine(&v, nil, "someone-else"); other.Mine {
+		t.Error("a machine owned by tenant is not mine for someone-else")
 	}
 	if len(m.Addresses) != 3 {
 		t.Fatalf("addresses: %+v", m.Addresses)
@@ -205,7 +211,7 @@ func TestProfileKeys(t *testing.T) {
 func TestProgress(t *testing.T) {
 	var v vm.VM
 	load(t, "vm.xml", &v)
-	m := machine(&v, nil)
+	m := machine(&v, nil, "tenant")
 	p := m.Progress
 	if p.Current != cloud.StageRunning || p.Failed || len(p.Stages) != 4 {
 		t.Fatalf("%+v", p)

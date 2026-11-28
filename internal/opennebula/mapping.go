@@ -131,7 +131,7 @@ func atoi(s string) int {
 	return n
 }
 
-func machine(v *vm.VM, imageNames map[string]string) cloud.Machine {
+func machine(v *vm.VM, imageNames map[string]string, user string) cloud.Machine {
 	state, lcm, _ := v.StateString()
 	m := cloud.Machine{
 		ID:         strconv.Itoa(v.ID),
@@ -142,6 +142,8 @@ func machine(v *vm.VM, imageNames map[string]string) cloud.Machine {
 		MemoryMB:   memory(&v.Template),
 		User:       contextValue(&v.Template.Template, "USERNAME"),
 		Created:    time.Unix(int64(v.STime), 0).UTC(),
+		Owner:      v.UName,
+		Mine:       v.UName == user,
 	}
 	if id, err := v.Template.GetStr("TEMPLATE_ID"); err == nil {
 		m.Image = imageNames[id]
