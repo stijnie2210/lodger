@@ -98,7 +98,10 @@ func New(cfg Config) (*Engine, error) {
 	}, nil
 }
 
-func (e *Engine) Name() string    { return "Incus" }
+func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
+	return cloud.EngineInfo{Name: "Incus", ScopeKind: "project", Scope: e.project, Owners: false}
+}
+
 func (e *Engine) Version() string { return e.version }
 
 func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {

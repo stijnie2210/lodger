@@ -1,3 +1,10 @@
+export interface EngineInfo {
+  name: string
+  scopeKind: string
+  scope: string
+  owners: boolean
+}
+
 export type Reach = 'public' | 'private' | 'none'
 
 export type Status =

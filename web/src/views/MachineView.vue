@@ -189,7 +189,7 @@ async function remove() {
               </dd>
             </div>
             <div><dt>Log in as</dt><dd class="mono">{{ machine.user || 'root' }}</dd></div>
-            <div><dt>Owner</dt><dd>{{ machine.mine ? 'You' : machine.owner || 'Someone else' }}</dd></div>
+            <div v-if="shared.info?.owners !== false"><dt>Owner</dt><dd>{{ machine.mine ? 'You' : machine.owner || 'Someone else' }}</dd></div>
             <div>
               <dt>Created</dt>
               <dd><time :datetime="machine.created" :title="stampTime(machine.created)">{{ ago(machine.created, now) }}</time></dd>

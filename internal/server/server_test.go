@@ -128,3 +128,12 @@ func TestScopeParameter(t *testing.T) {
 		t.Errorf("scope=all should show more than mine: %d vs %d", len(all), len(mine))
 	}
 }
+
+func TestEngineInfo(t *testing.T) {
+	h := newTestServer(t)
+	var info cloud.EngineInfo
+	json.Unmarshal(do(h, "GET", "/api/engine", "", nil).Body.Bytes(), &info)
+	if info.Name != "Demo" || info.ScopeKind != "group" || info.Scope != "demo" || !info.Owners {
+		t.Errorf("%+v", info)
+	}
+}

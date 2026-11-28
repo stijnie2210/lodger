@@ -1,4 +1,4 @@
-import type { Machine, Offer, Spec } from './types'
+import type { EngineInfo, Machine, Offer, Spec } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -32,7 +32,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
-  engine: () => request<{ name: string }>('GET', '/api/engine'),
+  engine: () => request<EngineInfo>('GET', '/api/engine'),
   offer: () => request<Offer>('GET', '/api/offer'),
   machines: (all = false) => request<Machine[]>('GET', all ? '/api/machines?scope=all' : '/api/machines'),
   machine: (id: string) => request<Machine>('GET', `/api/machines/${encodeURIComponent(id)}`),

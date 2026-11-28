@@ -25,7 +25,8 @@ function fill(l: Limit): number {
     <div class="inner">
       <RouterLink to="/" class="mark">Lodger</RouterLink>
       <p v-if="shared.engine" class="engine">
-        <span class="visually-hidden">Connected to </span>{{ shared.engine }}
+        <span class="visually-hidden">Connected to </span>{{ shared.engine
+        }}<template v-if="shared.info?.scope">, {{ shared.info.scopeKind }} {{ shared.info.scope }}</template>
       </p>
       <dl v-if="meters.length" class="quota" aria-label="Quota">
         <div v-for="m in meters" :key="m.label" class="meter">

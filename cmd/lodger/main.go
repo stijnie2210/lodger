@@ -71,7 +71,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	log.Info("Lodger is running", "engine", engine.Name(), "url", "http://"+ln.Addr().String())
+	log.Info("Lodger is running", "engine", engine.Info(ctx).Name, "url", "http://"+ln.Addr().String())
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()

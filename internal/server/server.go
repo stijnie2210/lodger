@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -35,7 +36,7 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 }
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"name": s.engine.Name()})
+	writeJSON(w, http.StatusOK, s.engine.Info(r.Context()))
 }
 
 func (s *Server) offer(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +101,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "That machine doesn't exist (anymore).", "")
 	default:
 		s.log.Error("engine call failed", "err", err)
-		writeError(w, http.StatusBadGateway, s.engine.Name()+" returned an error: "+err.Error(), "")
+		writeError(w, http.StatusBadGateway, s.engine.Info(context.Background()).Name+" returned an error: "+err.Error(), "")
 	}
 }
 

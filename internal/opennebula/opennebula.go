@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/OpenNebula/one/src/oca/go/src/goca"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/parameters"
@@ -27,6 +28,9 @@ type Engine struct {
 	ctrl *goca.Controller
 	home string
 	user string
+
+	groupOnce sync.Once
+	group     string
 }
 
 func ConfigFromEnv() Config {
@@ -70,7 +74,14 @@ func readAuth(path string) (string, string, error) {
 	return user, pass, nil
 }
 
-func (e *Engine) Name() string { return "OpenNebula" }
+func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
+	e.groupOnce.Do(func() {
+		if me, err := e.ctrl.User(-1).InfoContext(ctx, false); err == nil {
+			e.group = me.GName
+		}
+	})
+	return cloud.EngineInfo{Name: "OpenNebula", ScopeKind: "group", Scope: e.group, Owners: true}
+}
 
 type snapshot struct {
 	offer cloud.Offer

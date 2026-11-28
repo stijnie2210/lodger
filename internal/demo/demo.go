@@ -70,7 +70,9 @@ func (e *Engine) seed(spec cloud.Spec, age time.Duration, failAt int) *entry {
 	return en
 }
 
-func (e *Engine) Name() string { return "Demo" }
+func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
+	return cloud.EngineInfo{Name: "Demo", ScopeKind: "group", Scope: "demo", Owners: true}
+}
 
 func (e *Engine) add(spec cloud.Spec) *entry {
 	img := images[0]

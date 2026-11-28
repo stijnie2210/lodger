@@ -14,7 +14,8 @@ import { copyText } from '../clipboard'
 
 const router = useRouter()
 const route = useRoute()
-const showAll = computed(() => route.query.scope === 'all')
+const owners = computed(() => shared.info?.owners ?? true)
+const showAll = computed(() => owners.value && route.query.scope === 'all')
 const machines = ref<Machine[] | null>(null)
 const error = ref('')
 const now = useNow()
@@ -105,7 +106,7 @@ function open(m: Machine, event: MouseEvent) {
     <div class="head">
       <h1 class="title">Machines</h1>
       <p v-if="machines?.length" class="muted count">{{ count }}</p>
-      <div class="scope" role="group" aria-label="Show">
+      <div v-if="owners" class="scope" role="group" aria-label="Show">
         <button type="button" :aria-pressed="!showAll" @click="setScope(false)">Mine</button>
         <button type="button" :aria-pressed="showAll" @click="setScope(true)">All I can see</button>
       </div>
@@ -133,7 +134,7 @@ function open(m: Machine, event: MouseEvent) {
     <section v-else-if="machines && machines.length === 0" class="empty" aria-labelledby="empty-title">
       <h2 id="empty-title" class="section-title">No machines yet</h2>
       <p class="muted">{{ room }} Pick an image, a size and a network, and Lodger hands you the SSH command.</p>
-      <p class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">All I can see</button>.</p>
+      <p v-if="owners" class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">All I can see</button>.</p>
       <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
 

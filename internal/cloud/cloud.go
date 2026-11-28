@@ -8,8 +8,15 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+type EngineInfo struct {
+	Name      string `json:"name"`
+	ScopeKind string `json:"scopeKind"`
+	Scope     string `json:"scope"`
+	Owners    bool   `json:"owners"`
+}
+
 type Engine interface {
-	Name() string
+	Info(ctx context.Context) EngineInfo
 	Offer(ctx context.Context) (Offer, error)
 	Machines(ctx context.Context, all bool) ([]Machine, error)
 	Machine(ctx context.Context, id string) (Machine, error)
