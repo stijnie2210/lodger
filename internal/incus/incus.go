@@ -1,0 +1,279 @@
+package incus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	incus "github.com/lxc/incus/v6/client"
+	"github.com/lxc/incus/v6/shared/api"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+type Config struct {
+	Endpoint       string
+	Project        string
+	CertFile       string
+	KeyFile        string
+	ServerCertFile string
+	Home           string
+	Log            *slog.Logger
+}
+
+type Engine struct {
+	client  incus.InstanceServer
+	project string
+	home    string
+	log     *slog.Logger
+	version string
+
+	mu      sync.Mutex
+	pending map[string]*pendingState
+}
+
+var ErrMissingConfig = errors.New("incus needs -endpoint, -project, -cert, -key and -server-cert")
+
+func New(cfg Config) (*Engine, error) {
+	if cfg.Endpoint == "" || cfg.Project == "" || cfg.CertFile == "" || cfg.KeyFile == "" || cfg.ServerCertFile == "" {
+		return nil, ErrMissingConfig
+	}
+	read := func(path, what string) (string, error) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("reading %s: %w", what, err)
+		}
+		return string(b), nil
+	}
+	cert, err := read(cfg.CertFile, "client certificate")
+	if err != nil {
+		return nil, err
+	}
+	key, err := read(cfg.KeyFile, "client key")
+	if err != nil {
+		return nil, err
+	}
+	server, err := read(cfg.ServerCertFile, "server certificate")
+	if err != nil {
+		return nil, err
+	}
+	c, err := incus.ConnectIncus(cfg.Endpoint, &incus.ConnectionArgs{
+		TLSClientCert: cert,
+		TLSClientKey:  key,
+		TLSServerCert: server,
+		UserAgent:     "lodger",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("connecting to Incus at %s: %w", cfg.Endpoint, err)
+	}
+	info, _, err := c.GetServer()
+	if err != nil {
+		return nil, fmt.Errorf("reading Incus server info: %w", err)
+	}
+	if info.Auth != "trusted" {
+		return nil, fmt.Errorf("Incus at %s doesn't trust this client certificate", cfg.Endpoint)
+	}
+	logger := cfg.Log
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Engine{
+		client:  c.UseProject(cfg.Project),
+		project: cfg.Project,
+		home:    cfg.Home,
+		log:     logger,
+		version: info.Environment.ServerVersion,
+		pending: map[string]*pendingState{},
+	}, nil
+}
+
+func (e *Engine) Name() string    { return "Incus" }
+func (e *Engine) Version() string { return e.version }
+
+func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
+	imgs, err := e.client.GetImages()
+	if err != nil {
+		return cloud.Offer{}, fmt.Errorf("listing images: %w", err)
+	}
+	nets, err := e.client.GetNetworks()
+	if err != nil {
+		return cloud.Offer{}, fmt.Errorf("listing networks: %w", err)
+	}
+	state, err := e.client.GetProjectState(e.project)
+	if err != nil {
+		return cloud.Offer{}, fmt.Errorf("reading project %s: %w", e.project, err)
+	}
+	o := cloud.Offer{
+		Images:   images(imgs),
+		Networks: networks(nets),
+		Keys:     cloud.LocalKeys(e.home),
+		Quota:    quota(state),
+	}
+	o.Sizes = cloud.Sizes(o.Quota)
+	return o, nil
+}
+
+func (e *Engine) pendingFor(name string) *pendingState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if p, ok := e.pending[name]; ok {
+		snapshot := *p
+		return &snapshot
+	}
+	return nil
+}
+
+func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error) {
+	list, err := e.client.GetInstancesFull(api.InstanceTypeAny)
+	if err != nil {
+		return nil, fmt.Errorf("listing instances: %w", err)
+	}
+	seen := map[string]bool{}
+	out := make([]cloud.Machine, 0, len(list))
+	for _, inst := range list {
+		seen[inst.Name] = true
+		out = append(out, machine(inst, e.project, e.pendingFor(inst.Name)))
+	}
+	e.mu.Lock()
+	for name, p := range e.pending {
+		if !seen[name] && (p.creating || p.err != "") {
+			out = append(out, pendingMachine(name, e.project, p))
+		}
+	}
+	e.mu.Unlock()
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Created.After(out[b].Created) })
+	return out, nil
+}
+
+func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) {
+	inst, _, err := e.client.GetInstanceFull(id)
+	if err != nil {
+		if api.StatusErrorCheck(err, http.StatusNotFound) {
+			if p := e.pendingFor(id); p != nil && (p.creating || p.err != "") {
+				return pendingMachine(id, e.project, p), nil
+			}
+			return cloud.Machine{}, fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+		}
+		return cloud.Machine{}, err
+	}
+	return machine(*inst, e.project, e.pendingFor(id)), nil
+}
+
+func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return cloud.Machine{}, err
+	}
+	if err := cloud.Validate(spec, offer); err != nil {
+		return cloud.Machine{}, err
+	}
+	if _, _, err := e.client.GetInstance(spec.Name); err == nil {
+		return cloud.Machine{}, cloud.ValidationError{Field: "name", Message: "A machine with this name already exists in your project."}
+	}
+	var img cloud.Image
+	for _, i := range offer.Images {
+		if i.ID == spec.ImageID {
+			img = i
+		}
+	}
+	full, _, err := e.client.GetImage(img.ID)
+	if err != nil {
+		return cloud.Machine{}, fmt.Errorf("reading image: %w", err)
+	}
+	size, _ := cloud.SizeByID(spec.SizeID)
+	key, _ := cloud.KeyByID(offer, spec.KeyID)
+	req, err := instancesPost(spec, img, full.Type, size, key.Public)
+	if err != nil {
+		return cloud.Machine{}, err
+	}
+	op, err := e.client.CreateInstance(req)
+	if err != nil {
+		return cloud.Machine{}, fmt.Errorf("creating machine: %w", err)
+	}
+
+	p := &pendingState{since: time.Now(), creating: true}
+	e.mu.Lock()
+	e.pending[spec.Name] = p
+	e.mu.Unlock()
+
+	go func() {
+		err := op.Wait()
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err != nil {
+			e.log.Error("creating machine failed", "name", spec.Name, "err", err)
+			p.creating = false
+			p.err = err.Error()
+			return
+		}
+		delete(e.pending, spec.Name)
+	}()
+
+	return e.Machine(ctx, spec.Name)
+}
+
+func (e *Engine) Delete(ctx context.Context, id string) error {
+	inst, _, err := e.client.GetInstance(id)
+	if err != nil {
+		if api.StatusErrorCheck(err, http.StatusNotFound) {
+			e.mu.Lock()
+			p, ok := e.pending[id]
+			if ok && p.err != "" {
+				delete(e.pending, id)
+			}
+			e.mu.Unlock()
+			if ok && p.err != "" {
+				return nil
+			}
+			return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+		}
+		return err
+	}
+
+	e.mu.Lock()
+	if p, ok := e.pending[id]; ok && (p.creating || p.deleting) {
+		e.mu.Unlock()
+		return fmt.Errorf("machine %s is still being created or deleted, try again in a moment", id)
+	}
+	p := &pendingState{since: time.Now(), deleting: true}
+	e.pending[id] = p
+	e.mu.Unlock()
+
+	running := inst.Status == "Running" || inst.Status == "Frozen"
+	go func() {
+		err := e.remove(id, running)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err != nil {
+			e.log.Error("deleting machine failed", "name", id, "err", err)
+			p.deleting = false
+			p.err = "Deleting failed: " + err.Error()
+			return
+		}
+		delete(e.pending, id)
+	}()
+	return nil
+}
+
+func (e *Engine) remove(id string, running bool) error {
+	if running {
+		op, err := e.client.UpdateInstanceState(id, api.InstanceStatePut{Action: "stop", Timeout: 60}, "")
+		if err != nil {
+			return fmt.Errorf("stopping: %w", err)
+		}
+		if err := op.Wait(); err != nil {
+			return fmt.Errorf("stopping: %w", err)
+		}
+	}
+	op, err := e.client.DeleteInstance(id)
+	if err != nil {
+		return err
+	}
+	return op.Wait()
+}

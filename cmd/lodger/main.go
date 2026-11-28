@@ -15,6 +15,7 @@ import (
 
 	"github.com/stijnie2210/lodger/internal/cloud"
 	"github.com/stijnie2210/lodger/internal/demo"
+	"github.com/stijnie2210/lodger/internal/incus"
 	"github.com/stijnie2210/lodger/internal/opennebula"
 	"github.com/stijnie2210/lodger/internal/server"
 	"github.com/stijnie2210/lodger/web"
@@ -30,15 +31,21 @@ func main() {
 
 func run(log *slog.Logger) error {
 	addr := flag.String("addr", "127.0.0.1:7878", "address to listen on")
-	useDemo := flag.Bool("demo", false, "use the built-in demo engine instead of a real cloud")
-	endpoint := flag.String("endpoint", "", "OpenNebula XML-RPC endpoint, e.g. https://cloud.example.net/RPC2 (required unless -demo)")
-	authFile := flag.String("auth", "", "file with user:password for OpenNebula (default $ONE_AUTH or ~/.one/one_auth)")
+	var o engineOptions
+	flag.BoolVar(&o.demo, "demo", false, "use the built-in demo engine instead of a real cloud")
+	flag.StringVar(&o.kind, "engine", "opennebula", "which cloud: opennebula or incus")
+	flag.StringVar(&o.endpoint, "endpoint", "", "API endpoint, e.g. https://cloud.example.net/RPC2 for OpenNebula or https://host:8443 for Incus (required unless -demo)")
+	flag.StringVar(&o.authFile, "auth", "", "OpenNebula: file with user:password (default $ONE_AUTH or ~/.one/one_auth)")
+	flag.StringVar(&o.project, "project", "", "Incus: the project to work in")
+	flag.StringVar(&o.cert, "cert", "", "Incus: client certificate (PEM)")
+	flag.StringVar(&o.key, "key", "", "Incus: client key (PEM)")
+	flag.StringVar(&o.serverCert, "server-cert", "", "Incus: the server's certificate (PEM), so Lodger knows it talks to the right server")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	engine, err := pickEngine(ctx, log, *useDemo, *endpoint, *authFile)
+	engine, err := pickEngine(ctx, log, o)
 	if err != nil {
 		return err
 	}
@@ -81,18 +88,49 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-func pickEngine(ctx context.Context, log *slog.Logger, useDemo bool, endpoint, authFile string) (cloud.Engine, error) {
-	if useDemo {
-		home, _ := os.UserHomeDir()
+type engineOptions struct {
+	demo       bool
+	kind       string
+	endpoint   string
+	authFile   string
+	project    string
+	cert       string
+	key        string
+	serverCert string
+}
+
+func pickEngine(ctx context.Context, log *slog.Logger, o engineOptions) (cloud.Engine, error) {
+	home, _ := os.UserHomeDir()
+	if o.demo {
 		return demo.New(home, nil), nil
 	}
-	if endpoint == "" {
+	if o.endpoint == "" {
 		return nil, errors.New("tell Lodger which cloud to use with -endpoint, or run it with -demo.\nLodger ignores ONE_XMLRPC on purpose, so it never acts on a cloud you didn't name")
 	}
+	switch o.kind {
+	case "incus":
+		engine, err := incus.New(incus.Config{
+			Endpoint:       o.endpoint,
+			Project:        o.project,
+			CertFile:       o.cert,
+			KeyFile:        o.key,
+			ServerCertFile: o.serverCert,
+			Home:           home,
+			Log:            log,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w\nRun with -demo to try Lodger without a cloud.", err)
+		}
+		log.Info("connected to Incus", "endpoint", o.endpoint, "project", o.project, "version", engine.Version())
+		return engine, nil
+	case "opennebula":
+	default:
+		return nil, fmt.Errorf("unknown -engine %q: use opennebula or incus", o.kind)
+	}
 	cfg := opennebula.ConfigFromEnv()
-	cfg.Endpoint = endpoint
-	if authFile != "" {
-		cfg.AuthFile = authFile
+	cfg.Endpoint = o.endpoint
+	if o.authFile != "" {
+		cfg.AuthFile = o.authFile
 	}
 	engine, err := opennebula.New(cfg)
 	if err != nil {
