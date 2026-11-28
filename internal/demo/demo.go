@@ -32,9 +32,10 @@ type Engine struct {
 }
 
 var images = []cloud.Image{
-	{ID: "1", Name: "Ubuntu 26.04", Description: "Ubuntu Server LTS", User: "ubuntu", CPU: 1, MemoryMB: 2048},
-	{ID: "2", Name: "Debian 13", Description: "Debian stable, minimal", User: "debian", CPU: 1, MemoryMB: 1024},
-	{ID: "3", Name: "Rocky Linux 10", Description: "RHEL-compatible", User: "rocky", CPU: 1, MemoryMB: 2048},
+	{ID: "1", Name: "Ubuntu 26.04", Description: "Ubuntu Server LTS", User: "ubuntu", CPU: 1, MemoryMB: 2048, Kind: cloud.KindVM, Usable: true},
+	{ID: "2", Name: "Debian 13", Description: "Debian stable, minimal", User: "debian", CPU: 1, MemoryMB: 1024, Kind: cloud.KindVM, Usable: true},
+	{ID: "3", Name: "Rocky Linux 10", Description: "RHEL-compatible", User: "rocky", CPU: 1, MemoryMB: 2048, Kind: cloud.KindVM, Usable: true},
+	{ID: "4", Name: "Alpine 3.20", Description: "Minimal, no cloud-init", User: "root", CPU: 1, MemoryMB: 512, Kind: cloud.KindContainer, Problem: "This image has no cloud-init, so Lodger can't put your SSH key on it."},
 }
 
 var networks = []cloud.Network{

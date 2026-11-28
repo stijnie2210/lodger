@@ -32,7 +32,19 @@ type Image struct {
 	User        string `json:"user"`
 	CPU         int    `json:"cpu"`
 	MemoryMB    int    `json:"memoryMB"`
+	Kind        Kind   `json:"kind"`
+	Usable      bool   `json:"usable"`
+	Problem     string `json:"problem,omitempty"`
 }
+
+type Kind string
+
+const (
+	KindVM        Kind = "vm"
+	KindContainer Kind = "container"
+)
+
+const UnknownFreeIPs = -1
 
 type Size struct {
 	ID       string `json:"id"`

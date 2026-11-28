@@ -17,6 +17,9 @@ export interface Image {
   user: string
   cpu: number
   memoryMB: number
+  kind: 'vm' | 'container'
+  usable: boolean
+  problem?: string
 }
 
 export interface Size {

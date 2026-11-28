@@ -34,7 +34,7 @@ watch(
   offer,
   (o) => {
     if (!o) return
-    if (!form.imageId && o.images[0]) form.imageId = o.images[0].id
+    if (!form.imageId) form.imageId = o.images.find((i) => i.usable)?.id ?? ''
     if (!form.sizeId || !o.sizes.find((s) => s.id === form.sizeId)?.fits) {
       form.sizeId = (o.sizes.find((s) => s.id === 's' && s.fits) ?? o.sizes.find((s) => s.fits))?.id ?? ''
     }
@@ -67,7 +67,13 @@ function reachLine(n: Network): string {
   return 'No IP addresses'
 }
 
+function kindText(kind: string): string {
+  return kind === 'container' ? 'Container' : 'Virtual machine'
+}
+
 function freeLine(n: Network): string {
+  if (n.freeIPs < 0) return 'addresses handed out by DHCP'
+
   return n.freeIPs === 1 ? '1 address free' : `${n.freeIPs} addresses free`
 }
 
@@ -185,15 +191,33 @@ async function submit() {
           <legend class="section-title">Image</legend>
           <p v-if="errors.imageId" class="error">{{ errors.imageId }}</p>
           <div class="options images">
-            <label v-for="(i, n) in offer.images" :key="i.id" class="option" :class="{ chosen: form.imageId === i.id }">
-              <input v-model="form.imageId" type="radio" name="image" :value="i.id" :data-field="n === 0 ? 'imageId' : undefined" />
+            <label
+              v-for="(i, n) in offer.images"
+              :key="i.id"
+              class="option"
+              :class="{ chosen: form.imageId === i.id, struck: !i.usable }"
+            >
+              <input
+                v-model="form.imageId"
+                type="radio"
+                name="image"
+                :value="i.id"
+                :disabled="!i.usable"
+                :data-field="n === 0 ? 'imageId' : undefined"
+                :aria-describedby="i.usable ? undefined : `image-${i.id}-why`"
+              />
               <span class="option-text">
                 <span class="option-name">{{ i.name }}</span>
+                <span class="small">{{ kindText(i.kind) }}</span>
                 <span class="muted small">{{ i.description || 'No description' }}</span>
-                <span class="muted small">Log in as <span class="mono">{{ i.user || 'root' }}</span></span>
+                <span v-if="i.usable" class="muted small">Log in as <span class="mono">{{ i.user || 'root' }}</span></span>
+                <span v-else :id="`image-${i.id}-why`" class="why small">{{ i.problem }}</span>
               </span>
             </label>
           </div>
+          <p v-if="!offer.images.length" class="muted">
+            You can't see any images. Ask your provider to add one to your project or share one with your group.
+          </p>
         </fieldset>
 
         <fieldset class="field">
@@ -283,7 +307,13 @@ async function submit() {
           <h2 id="label-title" class="visually-hidden">Summary</h2>
           <p class="label-name" :class="{ empty: !form.name }">{{ form.name || 'No name yet' }}</p>
           <dl class="facts">
-            <div><dt>Image</dt><dd>{{ image?.name ?? 'Not chosen' }}</dd></div>
+            <div>
+              <dt>Image</dt>
+              <dd>
+                {{ image?.name ?? 'Not chosen' }}
+                <span v-if="image" class="dd-note">{{ kindText(image.kind) }}</span>
+              </dd>
+            </div>
             <div><dt>Size</dt><dd>{{ size ? sizeText(size.cpu, size.memoryMB) : 'Not chosen' }}</dd></div>
             <div>
               <dt>Network</dt>

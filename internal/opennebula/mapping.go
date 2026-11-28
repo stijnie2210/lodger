@@ -30,6 +30,8 @@ func images(pool *tmpl.Pool) []cloud.Image {
 			User:        contextValue(&t.Template.Template, "USERNAME"),
 			CPU:         vcpus(&t.Template),
 			MemoryMB:    memory(&t.Template),
+			Kind:        cloud.KindVM,
+			Usable:      true,
 		})
 	}
 	return out

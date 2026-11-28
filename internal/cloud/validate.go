@@ -20,8 +20,12 @@ func Validate(spec Spec, offer Offer) error {
 	if !namePattern.MatchString(spec.Name) {
 		return ValidationError{"name", "Use lowercase letters, digits and dashes, up to 63 characters. It also becomes the hostname."}
 	}
-	if !hasImage(offer, spec.ImageID) {
+	img, ok := imageByID(offer, spec.ImageID)
+	if !ok {
 		return ValidationError{"imageId", "Pick an image you have access to."}
+	}
+	if !img.Usable {
+		return ValidationError{"imageId", img.Problem}
 	}
 	size, ok := SizeByID(spec.SizeID)
 	if !ok {
@@ -46,13 +50,13 @@ func Validate(spec Spec, offer Offer) error {
 	return nil
 }
 
-func hasImage(o Offer, id string) bool {
+func imageByID(o Offer, id string) (Image, bool) {
 	for _, i := range o.Images {
 		if i.ID == id {
-			return true
+			return i, true
 		}
 	}
-	return false
+	return Image{}, false
 }
 
 func networkByID(o Offer, id string) (Network, bool) {

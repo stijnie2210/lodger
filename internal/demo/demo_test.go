@@ -110,3 +110,13 @@ func TestScope(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectsUnusableImage(t *testing.T) {
+	e := New(t.TempDir(), nil)
+	offer, _ := e.Offer(context.Background())
+	_, err := e.Create(context.Background(), cloud.Spec{Name: "x", ImageID: "4", SizeID: "s", NetworkID: "14", KeyID: offer.Keys[0].ID})
+	var verr cloud.ValidationError
+	if !errors.As(err, &verr) || verr.Field != "imageId" {
+		t.Errorf("image without cloud-init: %v", err)
+	}
+}
