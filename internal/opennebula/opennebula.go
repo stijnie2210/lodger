@@ -1,0 +1,204 @@
+package opennebula
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/OpenNebula/one/src/oca/go/src/goca"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/parameters"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/shared"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+type Config struct {
+	Endpoint string
+	AuthFile string
+	Home     string
+}
+
+type Engine struct {
+	ctrl *goca.Controller
+	home string
+}
+
+func ConfigFromEnv() Config {
+	home, _ := os.UserHomeDir()
+	cfg := Config{Endpoint: os.Getenv("ONE_XMLRPC"), AuthFile: os.Getenv("ONE_AUTH"), Home: home}
+	if cfg.Endpoint == "" {
+		cfg.Endpoint = "http://localhost:2633/RPC2"
+	}
+	if cfg.AuthFile == "" {
+		cfg.AuthFile = filepath.Join(home, ".one", "one_auth")
+	}
+	return cfg
+}
+
+func New(cfg Config) (*Engine, error) {
+	user, pass, err := readAuth(cfg.AuthFile)
+	if err != nil {
+		return nil, err
+	}
+	client, err := goca.NewClientFromConfig(goca.OneConfig{Token: user + ":" + pass, Endpoint: cfg.Endpoint})
+	if err != nil {
+		return nil, err
+	}
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home}, nil
+}
+
+func readAuth(path string) (string, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", fmt.Errorf("reading OpenNebula credentials: %w (put user:password in %s or point ONE_AUTH at a file)", err, path)
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	s.Scan()
+	user, pass, ok := strings.Cut(strings.TrimSpace(s.Text()), ":")
+	if !ok || user == "" || pass == "" {
+		return "", "", fmt.Errorf("%s should contain one line: user:password", path)
+	}
+	return user, pass, nil
+}
+
+func (e *Engine) Name() string { return "OpenNebula" }
+
+type snapshot struct {
+	offer cloud.Offer
+	plans map[string]netPlan
+}
+
+func (e *Engine) snapshot(ctx context.Context) (snapshot, error) {
+	tpls, err := e.ctrl.Templates().InfoContext(ctx, parameters.PoolWhoAll)
+	if err != nil {
+		return snapshot{}, fmt.Errorf("listing templates: %w", err)
+	}
+	vnets, err := e.ctrl.VirtualNetworks().InfoContext(ctx, parameters.PoolWhoAll)
+	if err != nil {
+		return snapshot{}, fmt.Errorf("listing networks: %w", err)
+	}
+	me, err := e.ctrl.User(-1).InfoContext(ctx, false)
+	if err != nil {
+		return snapshot{}, fmt.Errorf("reading your user: %w", err)
+	}
+	var groupQuota, groupDefaults shared.QuotasList
+	if g, err := e.ctrl.Group(me.GID).InfoContext(ctx, false); err == nil {
+		groupQuota, groupDefaults = g.QuotasList, g.DefaultGroupQuotas
+	}
+
+	s := snapshot{plans: map[string]netPlan{}}
+	s.offer.Images = images(tpls)
+	for _, v := range vnets.VirtualNetworks {
+		if len(v.ARs) == 0 {
+			if full, err := e.ctrl.VirtualNetwork(v.ID).InfoContext(ctx, false); err == nil {
+				v = *full
+			}
+		}
+		p := plan(v)
+		s.plans[p.network.ID] = p
+		s.offer.Networks = append(s.offer.Networks, p.network)
+	}
+	profileKeys, _ := me.Template.GetStr("SSH_PUBLIC_KEY")
+	s.offer.Keys = cloud.MergeKeys(
+		cloud.ParseAuthorizedKeys(profileKeys, "OpenNebula profile"),
+		cloud.LocalKeys(e.home),
+	)
+	s.offer.Quota = combineQuota(me.QuotasList, me.DefaultUserQuotas, groupQuota, groupDefaults)
+	s.offer.Sizes = cloud.Sizes(s.offer.Quota)
+	return s, nil
+}
+
+func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
+	s, err := e.snapshot(ctx)
+	return s.offer, err
+}
+
+func (e *Engine) imageNames(ctx context.Context) map[string]string {
+	names := map[string]string{}
+	tpls, err := e.ctrl.Templates().InfoContext(ctx, parameters.PoolWhoAll)
+	if err != nil {
+		return names
+	}
+	for _, t := range tpls.Templates {
+		names[strconv.Itoa(t.ID)] = t.Name
+	}
+	return names
+}
+
+func (e *Engine) Machines(ctx context.Context) ([]cloud.Machine, error) {
+	pool, err := e.ctrl.VMs().InfoContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing machines: %w", err)
+	}
+	names := e.imageNames(ctx)
+	out := make([]cloud.Machine, 0, len(pool.VMs))
+	for i := range pool.VMs {
+		out = append(out, machine(&pool.VMs[i], names))
+	}
+	return out, nil
+}
+
+func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) {
+	n, err := parseID(id)
+	if err != nil {
+		return cloud.Machine{}, err
+	}
+	v, err := e.ctrl.VM(n).InfoContext(ctx, false)
+	if err != nil {
+		if isNotFound(err) {
+			return cloud.Machine{}, fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+		}
+		return cloud.Machine{}, err
+	}
+	return machine(v, e.imageNames(ctx)), nil
+}
+
+func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
+	s, err := e.snapshot(ctx)
+	if err != nil {
+		return cloud.Machine{}, err
+	}
+	if err := cloud.Validate(spec, s.offer); err != nil {
+		return cloud.Machine{}, err
+	}
+	tplID, _ := strconv.Atoi(spec.ImageID)
+	base, err := e.ctrl.Template(tplID).InfoContext(ctx, false, false)
+	if err != nil {
+		return cloud.Machine{}, fmt.Errorf("reading template %s: %w", spec.ImageID, err)
+	}
+	size, _ := cloud.SizeByID(spec.SizeID)
+	key, _ := cloud.KeyByID(s.offer, spec.KeyID)
+	extra := extraTemplate(&base.Template, size, spec.NetworkID, s.plans[spec.NetworkID].arID, key.Public)
+	id, err := e.ctrl.Template(tplID).InstantiateContext(ctx, spec.Name, false, extra, false)
+	if err != nil {
+		return cloud.Machine{}, fmt.Errorf("creating machine: %w", err)
+	}
+	return e.Machine(ctx, strconv.Itoa(id))
+}
+
+func (e *Engine) Delete(ctx context.Context, id string) error {
+	n, err := parseID(id)
+	if err != nil {
+		return err
+	}
+	ctl := e.ctrl.VM(n)
+	if err := ctl.TerminateContext(ctx); err != nil {
+		if isNotFound(err) {
+			return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+		}
+		if hardErr := ctl.TerminateHardContext(ctx); hardErr != nil {
+			return errors.Join(err, hardErr)
+		}
+	}
+	return nil
+}
+
+func isNotFound(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "not found")
+}

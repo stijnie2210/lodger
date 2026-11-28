@@ -1,0 +1,203 @@
+package opennebula
+
+import (
+	"encoding/xml"
+	"os"
+	"strings"
+	"testing"
+
+	dyn "github.com/OpenNebula/one/src/oca/go/src/goca/dynamic"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/group"
+	tmpl "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/template"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/user"
+	vn "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/virtualnetwork"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/vm"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+func load(t *testing.T, name string, v any) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := xml.Unmarshal(data, v); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+}
+
+func TestPlanNetworks(t *testing.T) {
+	var pool vn.Pool
+	load(t, "vnet_pool.xml", &pool)
+
+	got := map[string]netPlan{}
+	for _, v := range pool.VirtualNetworks {
+		p := plan(v)
+		got[p.network.Name] = p
+	}
+
+	internal := got["internal"]
+	if !internal.network.Usable || internal.network.Reach != cloud.ReachPrivate || internal.network.FreeIPs != 47 {
+		t.Errorf("internal: %+v", internal.network)
+	}
+	if internal.arID != "1" {
+		t.Errorf("internal should pin the IP range behind the free MAC-only range, got AR %q", internal.arID)
+	}
+
+	public := got["public"]
+	if !public.network.Usable || public.network.Reach != cloud.ReachPublic || public.network.FreeIPs != 8 || public.arID != "" {
+		t.Errorf("public: %+v ar=%q", public.network, public.arID)
+	}
+
+	l2 := got["storage-l2"]
+	if l2.network.Usable || !strings.Contains(l2.network.Problem, "MAC") {
+		t.Errorf("storage-l2 should be unusable with a MAC explanation: %+v", l2.network)
+	}
+
+	full := got["full"]
+	if full.network.Usable || !strings.Contains(full.network.Problem, "No free") {
+		t.Errorf("full: %+v", full.network)
+	}
+}
+
+func TestMachine(t *testing.T) {
+	var v vm.VM
+	load(t, "vm.xml", &v)
+
+	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"})
+	if m.Status != cloud.StatusRunning || m.CPU != 2 || m.MemoryMB != 4096 || m.User != "ubuntu" || m.Image != "Ubuntu 26.04" {
+		t.Errorf("machine: %+v", m)
+	}
+	if len(m.Addresses) != 3 {
+		t.Fatalf("addresses: %+v", m.Addresses)
+	}
+	if m.Access.Command != "ssh ubuntu@203.0.113.7" || !m.Access.Ready || m.Access.Reach != cloud.ReachPublic {
+		t.Errorf("access: %+v", m.Access)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	cases := map[[2]string]cloud.Status{
+		{"PENDING", ""}:            cloud.StatusQueued,
+		{"ACTIVE", "PROLOG"}:       cloud.StatusStarting,
+		{"ACTIVE", "BOOT"}:         cloud.StatusStarting,
+		{"ACTIVE", "RUNNING"}:      cloud.StatusRunning,
+		{"ACTIVE", "BOOT_FAILURE"}: cloud.StatusFailed,
+		{"ACTIVE", "SHUTDOWN"}:     cloud.StatusStopping,
+		{"ACTIVE", "EPILOG"}:       cloud.StatusStopping,
+		{"ACTIVE", "UNKNOWN"}:      cloud.StatusUnknown,
+		{"POWEROFF", ""}:           cloud.StatusStopped,
+		{"CLONING_FAILURE", ""}:    cloud.StatusFailed,
+		{"DONE", ""}:               cloud.StatusDeleted,
+	}
+	for in, want := range cases {
+		if got := status(in[0], in[1]); got != want {
+			t.Errorf("status(%s, %s) = %s, want %s", in[0], in[1], got, want)
+		}
+	}
+}
+
+func TestQuotaTakesTightestOfUserAndGroup(t *testing.T) {
+	var u user.User
+	var g group.Group
+	load(t, "user.xml", &u)
+	load(t, "group.xml", &g)
+
+	q := combineQuota(u.QuotasList, u.DefaultUserQuotas, g.QuotasList, g.DefaultGroupQuotas)
+	if q.CPU.Unlimited || q.CPU.Max != 16 || q.CPU.Used != 9 {
+		t.Errorf("cpu should come from the group: %+v", q.CPU)
+	}
+	if q.MemoryMB.Unlimited || q.MemoryMB.Max != 32768 {
+		t.Errorf("memory: %+v", q.MemoryMB)
+	}
+	if q.VMs.Unlimited || q.VMs.Max != 10 || q.VMs.Used != 6 {
+		t.Errorf("vms should come from the user default: %+v", q.VMs)
+	}
+
+	sizes := cloud.Sizes(q)
+	fits := map[string]bool{}
+	for _, s := range sizes {
+		fits[s.ID] = s.Fits
+	}
+	if !fits["l"] || fits["xl"] {
+		t.Errorf("with 7 CPU and 16 GB left, large fits and extra large doesn't: %+v", fits)
+	}
+}
+
+func TestNoQuotaMeansUnlimited(t *testing.T) {
+	var empty user.User
+	q := combineQuota(empty.QuotasList, empty.DefaultUserQuotas, empty.QuotasList, empty.DefaultUserQuotas)
+	if !q.CPU.Unlimited || !q.MemoryMB.Unlimited || !q.VMs.Unlimited {
+		t.Errorf("%+v", q)
+	}
+}
+
+func TestExtraTemplate(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+
+	size, _ := cloud.SizeByID("m")
+	key := `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIChosen me "quoted" <laptop>`
+	out := extraTemplate(&base.Template, size, "12", "1", key)
+
+	var parsed dyn.Template
+	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("extra template is not valid XML: %v\n%s", err, out)
+	}
+	for k, want := range map[string]string{"CPU": "2", "VCPU": "2", "MEMORY": "4096"} {
+		if got, _ := parsed.GetStr(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if nics := parsed.GetVectors("NIC"); len(nics) != 1 {
+		t.Fatalf("want exactly one NIC, got %d", len(nics))
+	}
+	if got, _ := parsed.GetStrFromVec("NIC", "AR_ID"); got != "1" {
+		t.Errorf("AR_ID = %q", got)
+	}
+
+	ctx, err := parsed.GetVector("CONTEXT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(k string) string { v, _ := ctx.GetStr(k); return v }
+	if get("SSH_PUBLIC_KEY") != key {
+		t.Errorf("SSH_PUBLIC_KEY = %q", get("SSH_PUBLIC_KEY"))
+	}
+	if get("NETWORK") != "YES" {
+		t.Errorf("NETWORK = %q", get("NETWORK"))
+	}
+	if get("ETH0_IP") != "" {
+		t.Error("ETH0_* from the template must not survive, the NIC is replaced")
+	}
+	if get("USERNAME") != "ubuntu" || get("VM_NAME") != "$NAME" || get("SET_HOSTNAME") != "$NAME" {
+		t.Errorf("context from the template must be kept: %s", out)
+	}
+	wantScript := "echo \"hello\" > /tmp/x\nufw allow from 10.0.0.0/8 & echo <done>"
+	if get("START_SCRIPT") != wantScript {
+		t.Errorf("START_SCRIPT = %q", get("START_SCRIPT"))
+	}
+	if len(ctx.GetPairs("SSH_PUBLIC_KEY")) != 1 || len(ctx.GetPairs("NETWORK")) != 1 {
+		t.Errorf("replaced keys must appear once: %s", out)
+	}
+}
+
+func TestImages(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{base}})
+	if len(imgs) != 1 || imgs[0].ID != "210" || imgs[0].User != "ubuntu" || imgs[0].CPU != 1 || imgs[0].MemoryMB != 2048 {
+		t.Errorf("%+v", imgs)
+	}
+}
+
+func TestProfileKeys(t *testing.T) {
+	var u user.User
+	load(t, "user.xml", &u)
+	raw, _ := u.Template.GetStr("SSH_PUBLIC_KEY")
+	keys := cloud.ParseAuthorizedKeys(raw, "OpenNebula profile")
+	if len(keys) != 1 || keys[0].Label != "tenant@laptop" {
+		t.Errorf("%+v", keys)
+	}
+}

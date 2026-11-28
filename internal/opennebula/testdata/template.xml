@@ -1,0 +1,21 @@
+<VMTEMPLATE>
+  <ID>210</ID><UID>5</UID><GID>100</GID><UNAME>tenant</UNAME><GNAME>acme</GNAME>
+  <NAME><![CDATA[Ubuntu 26.04]]></NAME>
+  <TEMPLATE>
+    <CONTEXT>
+      <ETH0_IP><![CDATA[10.0.0.9]]></ETH0_IP>
+      <NETWORK><![CDATA[NO]]></NETWORK>
+      <SSH_PUBLIC_KEY><![CDATA[$USER[SSH_PUBLIC_KEY]]]></SSH_PUBLIC_KEY>
+      <START_SCRIPT><![CDATA[echo "hello" > /tmp/x
+ufw allow from 10.0.0.0/8 & echo <done>]]></START_SCRIPT>
+      <USERNAME><![CDATA[ubuntu]]></USERNAME>
+      <VM_NAME><![CDATA[$NAME]]></VM_NAME>
+    </CONTEXT>
+    <CPU><![CDATA[1]]></CPU>
+    <DESCRIPTION><![CDATA[Ubuntu from the provider marketplace]]></DESCRIPTION>
+    <DISK><IMAGE_ID><![CDATA[77]]></IMAGE_ID></DISK>
+    <MEMORY><![CDATA[2048]]></MEMORY>
+    <NIC><NETWORK_ID><![CDATA[1]]></NETWORK_ID></NIC>
+    <VCPU><![CDATA[1]]></VCPU>
+  </TEMPLATE>
+</VMTEMPLATE>

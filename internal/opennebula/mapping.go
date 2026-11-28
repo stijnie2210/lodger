@@ -1,0 +1,328 @@
+package opennebula
+
+import (
+	"encoding/xml"
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	dyn "github.com/OpenNebula/one/src/oca/go/src/goca/dynamic"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/shared"
+	tmpl "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/template"
+	vn "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/virtualnetwork"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/vm"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+func images(pool *tmpl.Pool) []cloud.Image {
+	out := make([]cloud.Image, 0, len(pool.Templates))
+	for _, t := range pool.Templates {
+		desc, _ := t.Template.GetStr("DESCRIPTION")
+		out = append(out, cloud.Image{
+			ID:          strconv.Itoa(t.ID),
+			Name:        t.Name,
+			Description: desc,
+			User:        contextValue(&t.Template.Template, "USERNAME"),
+			CPU:         vcpus(&t.Template),
+			MemoryMB:    memory(&t.Template),
+		})
+	}
+	return out
+}
+
+func vcpus(t *vm.Template) int {
+	if v, err := t.GetVCPU(); err == nil && v > 0 {
+		return v
+	}
+	if c, err := t.GetCPU(); err == nil && c > 0 {
+		return int(math.Ceil(c))
+	}
+	return 0
+}
+
+func memory(t *vm.Template) int {
+	m, _ := t.GetMemory()
+	return m
+}
+
+func contextValue(t *dyn.Template, key string) string {
+	ctx, err := t.GetVector("CONTEXT")
+	if err != nil {
+		return ""
+	}
+	v, _ := ctx.GetStr(key)
+	return v
+}
+
+var ipTypes = map[string]bool{
+	"IP4":          true,
+	"IP4_6":        true,
+	"IP6":          true,
+	"IP6_STATIC":   true,
+	"IP4_6_STATIC": true,
+}
+
+type netPlan struct {
+	network cloud.Network
+	arID    string
+}
+
+func plan(v vn.VirtualNetwork) netPlan {
+	p := netPlan{network: cloud.Network{ID: strconv.Itoa(v.ID), Name: v.Name, Reach: cloud.ReachNone}}
+	firstFreeIsEther := false
+	sawFree := false
+	for _, ar := range v.ARs {
+		free := ar.Size - atoi(ar.UsedLeases)
+		if !ipTypes[ar.Type] {
+			if free > 0 && !sawFree {
+				firstFreeIsEther = true
+			}
+			if free > 0 {
+				sawFree = true
+			}
+			continue
+		}
+		if free > 0 {
+			sawFree = true
+		}
+		p.network.FreeIPs += max(free, 0)
+		if p.network.Reach == cloud.ReachNone {
+			p.network.Reach = arReach(ar)
+		}
+		if p.arID == "" && free > 0 {
+			p.arID = ar.ID
+		}
+	}
+	switch {
+	case p.network.Reach == cloud.ReachNone && len(v.ARs) > 0:
+		p.network.Problem = "This network only hands out MAC addresses, no IPs. A machine on it would boot without an address."
+	case len(v.ARs) == 0:
+		p.network.Problem = "This network has no address ranges you can see."
+	case p.network.FreeIPs == 0:
+		p.network.Problem = "No free addresses left on this network."
+	default:
+		p.network.Usable = true
+	}
+	if !firstFreeIsEther {
+		p.arID = ""
+	}
+	return p
+}
+
+func arReach(ar vn.AR) cloud.Reach {
+	if ar.IP != "" {
+		return cloud.ReachOf(ar.IP)
+	}
+	if ar.GlobalPrefix != "" {
+		return cloud.ReachPublic
+	}
+	if ar.ULAPrefix != "" {
+		return cloud.ReachPrivate
+	}
+	return cloud.ReachNone
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(s))
+	return n
+}
+
+func machine(v *vm.VM, imageNames map[string]string) cloud.Machine {
+	state, lcm, _ := v.StateString()
+	m := cloud.Machine{
+		ID:         strconv.Itoa(v.ID),
+		Name:       v.Name,
+		Status:     status(state, lcm),
+		EngineInfo: strings.Trim(state+" "+lcm, " "),
+		CPU:        vcpus(&v.Template),
+		MemoryMB:   memory(&v.Template),
+		User:       contextValue(&v.Template.Template, "USERNAME"),
+		Created:    time.Unix(int64(v.STime), 0).UTC(),
+	}
+	if id, err := v.Template.GetStr("TEMPLATE_ID"); err == nil {
+		m.Image = imageNames[id]
+	}
+	for _, nic := range v.Template.GetNICs() {
+		m.Addresses = append(m.Addresses, nicAddresses(nic)...)
+	}
+	m.Access = cloud.AccessFor(m)
+	return m
+}
+
+func nicAddresses(nic shared.NIC) []cloud.Address {
+	network, _ := nic.Get(shared.Network)
+	var out []cloud.Address
+	if ip, err := nic.Get(shared.IP); err == nil && ip != "" {
+		out = append(out, cloud.Address{IP: ip, Version: 4, Reach: cloud.ReachOf(ip), Network: network})
+	}
+	for _, key := range []shared.NICKeys{shared.IP6_GLOBAL, shared.IP6} {
+		if ip, err := nic.Get(key); err == nil && ip != "" {
+			out = append(out, cloud.Address{IP: ip, Version: 6, Reach: cloud.ReachOf(ip), Network: network})
+			break
+		}
+	}
+	return out
+}
+
+func status(state, lcm string) cloud.Status {
+	switch state {
+	case "INIT", "PENDING", "HOLD", "CLONING":
+		return cloud.StatusQueued
+	case "CLONING_FAILURE":
+		return cloud.StatusFailed
+	case "POWEROFF", "STOPPED", "SUSPENDED", "UNDEPLOYED":
+		return cloud.StatusStopped
+	case "DONE":
+		return cloud.StatusDeleted
+	case "ACTIVE":
+	default:
+		return cloud.StatusUnknown
+	}
+	switch {
+	case lcm == "RUNNING":
+		return cloud.StatusRunning
+	case strings.Contains(lcm, "FAILURE"):
+		return cloud.StatusFailed
+	case lcm == "UNKNOWN":
+		return cloud.StatusUnknown
+	case strings.HasPrefix(lcm, "SHUTDOWN"), strings.HasPrefix(lcm, "EPILOG"), strings.HasPrefix(lcm, "CLEANUP"):
+		return cloud.StatusStopping
+	default:
+		return cloud.StatusStarting
+	}
+}
+
+const (
+	quotaDefault   = -1
+	quotaUnlimited = -2
+)
+
+func vmLimits(q, defaults shared.QuotasList) (cpu, mem, vms cloud.Limit) {
+	unlimited := cloud.Limit{Unlimited: true}
+	if len(q.VM) == 0 {
+		return unlimited, unlimited, unlimited
+	}
+	cur := q.VM[0]
+	var def *shared.VMQuota
+	if len(defaults.VM) > 0 {
+		def = &defaults.VM[0]
+	}
+	cpu = limit(float64(cur.CPUUsed), float64(cur.CPU), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.CPU) }))
+	mem = limit(float64(cur.MemoryUsed), float64(cur.Memory), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.Memory) }))
+	vms = limit(float64(cur.VMsUsed), float64(cur.VMs), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.VMs) }))
+	return cpu, mem, vms
+}
+
+func defaultOf(d *shared.VMQuota, f func(*shared.VMQuota) float64) float64 {
+	if d == nil {
+		return quotaUnlimited
+	}
+	return f(d)
+}
+
+func limit(used, max, def float64) cloud.Limit {
+	if max == quotaDefault {
+		max = def
+	}
+	if max < 0 {
+		return cloud.Limit{Used: used, Unlimited: true}
+	}
+	return cloud.Limit{Used: used, Max: max}
+}
+
+func tighter(a, b cloud.Limit) cloud.Limit {
+	if a.Unlimited {
+		return b
+	}
+	if b.Unlimited {
+		return a
+	}
+	if b.Left() < a.Left() {
+		return b
+	}
+	return a
+}
+
+func combineQuota(user, userDefaults, group, groupDefaults shared.QuotasList) cloud.Quota {
+	uc, um, uv := vmLimits(user, userDefaults)
+	gc, gm, gv := vmLimits(group, groupDefaults)
+	return cloud.Quota{CPU: tighter(uc, gc), MemoryMB: tighter(um, gm), VMs: tighter(uv, gv)}
+}
+
+var replacedContextKeys = map[string]bool{
+	"SSH_PUBLIC_KEY": true,
+	"NETWORK":        true,
+}
+
+type element struct {
+	key      string
+	value    string
+	children []element
+}
+
+func extraTemplate(base *vm.Template, size cloud.Size, networkID, arID, sshKey string) string {
+	nic := element{key: "NIC", children: []element{{key: "NETWORK_ID", value: networkID}}}
+	if arID != "" {
+		nic.children = append(nic.children, element{key: "AR_ID", value: arID})
+	}
+	ctx := element{key: "CONTEXT"}
+	hasHostname := false
+	if old, err := base.GetVector("CONTEXT"); err == nil {
+		for _, p := range old.Pairs {
+			key := strings.ToUpper(p.Key())
+			if replacedContextKeys[key] || strings.HasPrefix(key, "ETH") || !validKey(key) {
+				continue
+			}
+			if key == "SET_HOSTNAME" {
+				hasHostname = true
+			}
+			ctx.children = append(ctx.children, element{key: key, value: p.Value})
+		}
+	}
+	ctx.children = append(ctx.children,
+		element{key: "NETWORK", value: "YES"},
+		element{key: "SSH_PUBLIC_KEY", value: sshKey},
+	)
+	if !hasHostname {
+		ctx.children = append(ctx.children, element{key: "SET_HOSTNAME", value: "$NAME"})
+	}
+	root := element{key: "TEMPLATE", children: []element{
+		{key: "CPU", value: strconv.Itoa(size.CPU)},
+		{key: "VCPU", value: strconv.Itoa(size.CPU)},
+		{key: "MEMORY", value: strconv.Itoa(size.MemoryMB)},
+		nic,
+		ctx,
+	}}
+	var b strings.Builder
+	writeElement(&b, root)
+	return b.String()
+}
+
+func writeElement(b *strings.Builder, e element) {
+	b.WriteString("<" + e.key + ">")
+	if e.children == nil {
+		xml.EscapeText(b, []byte(e.value))
+	}
+	for _, c := range e.children {
+		writeElement(b, c)
+	}
+	b.WriteString("</" + e.key + ">")
+}
+
+var keyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+func validKey(k string) bool {
+	return keyPattern.MatchString(k)
+}
+
+func parseID(id string) (int, error) {
+	n, err := strconv.Atoi(id)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%w: %q", cloud.ErrNotFound, id)
+	}
+	return n, nil
+}
