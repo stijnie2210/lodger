@@ -105,13 +105,21 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 	if err != nil {
 		return cloud.Offer{}, fmt.Errorf("listing networks: %w", err)
 	}
+	states := map[string]*api.NetworkState{}
+	for _, n := range nets {
+		if needsState(n) {
+			if st, err := e.client.GetNetworkState(n.Name); err == nil {
+				states[n.Name] = st
+			}
+		}
+	}
 	state, err := e.client.GetProjectState(e.project)
 	if err != nil {
 		return cloud.Offer{}, fmt.Errorf("reading project %s: %w", e.project, err)
 	}
 	o := cloud.Offer{
 		Images:   images(imgs),
-		Networks: networks(nets),
+		Networks: networks(nets, states),
 		Keys:     cloud.LocalKeys(e.home),
 		Quota:    quota(state),
 	}

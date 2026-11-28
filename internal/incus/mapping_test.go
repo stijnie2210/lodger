@@ -54,7 +54,7 @@ func TestImages(t *testing.T) {
 func TestNetworks(t *testing.T) {
 	var list []api.Network
 	load(t, "networks.json", &list)
-	nets := networks(list)
+	nets := networks(list, nil)
 	if len(nets) != 2 {
 		t.Fatalf("unmanaged networks must be skipped: %+v", nets)
 	}
@@ -192,5 +192,24 @@ func TestInstancesPost(t *testing.T) {
 	ct, _ := instancesPost(cloud.Spec{Name: "c"}, img, "container", size, "k")
 	if ct.Type != api.InstanceTypeContainer {
 		t.Errorf("container type: %s", ct.Type)
+	}
+}
+
+func TestNetworksAsRestrictedClient(t *testing.T) {
+	list := []api.Network{{Name: "incusbr0", Type: "bridge", Managed: true, NetworkPut: api.NetworkPut{Config: map[string]string{}}}}
+	if !needsState(list[0]) {
+		t.Fatal("an empty config must trigger a state lookup")
+	}
+	if nets := networks(list, nil); nets[0].Usable {
+		t.Errorf("without state the subnet is unknown: %+v", nets[0])
+	}
+	states := map[string]*api.NetworkState{"incusbr0": {Addresses: []api.NetworkStateAddress{
+		{Family: "inet6", Address: "fe80::1", Netmask: "64", Scope: "link"},
+		{Family: "inet6", Address: "fd42:1:2:3::1", Netmask: "64", Scope: "global"},
+		{Family: "inet", Address: "10.190.0.1", Netmask: "24", Scope: "global"},
+	}}}
+	nets := networks(list, states)
+	if !nets[0].Usable || nets[0].Reach != cloud.ReachPrivate {
+		t.Errorf("reach from state: %+v", nets[0])
 	}
 }

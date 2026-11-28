@@ -109,7 +109,34 @@ func networkReach(cfg map[string]string) cloud.Reach {
 	return cloud.ReachNone
 }
 
-func networks(list []api.Network) []cloud.Network {
+func stateReach(st *api.NetworkState) cloud.Reach {
+	if st == nil {
+		return cloud.ReachNone
+	}
+	best := cloud.ReachNone
+	for _, a := range st.Addresses {
+		if a.Scope != "global" {
+			continue
+		}
+		r := cloud.ReachOf(a.Address)
+		if a.Family == "inet" && r != cloud.ReachNone {
+			return r
+		}
+		if best == cloud.ReachNone {
+			best = r
+		}
+	}
+	return best
+}
+
+func needsState(n api.Network) bool {
+	if !n.Managed || (n.Type != "bridge" && n.Type != "ovn") {
+		return false
+	}
+	return n.Config["ipv4.address"] == "" && n.Config["ipv6.address"] == ""
+}
+
+func networks(list []api.Network, states map[string]*api.NetworkState) []cloud.Network {
 	var out []cloud.Network
 	for _, n := range list {
 		if !n.Managed {
@@ -119,6 +146,9 @@ func networks(list []api.Network) []cloud.Network {
 		switch n.Type {
 		case "bridge", "ovn":
 			net.Reach = networkReach(n.Config)
+			if net.Reach == cloud.ReachNone && needsState(n) {
+				net.Reach = stateReach(states[n.Name])
+			}
 			if net.Reach == cloud.ReachNone {
 				net.Usable = false
 				net.Problem = "This network has no IPv4 or IPv6 subnet, so a machine on it would get no address."
