@@ -29,7 +29,17 @@ func TestLifecycle(t *testing.T) {
 		t.Errorf("new machine: %+v", m)
 	}
 
-	c.advance(10 * time.Second)
+	if m.Progress.Current != cloud.StageQueued || m.Progress.Stages[0].At == nil || m.Progress.Stages[1].At != nil {
+		t.Errorf("new machine progress: %+v", m.Progress)
+	}
+
+	c.advance(6 * time.Second)
+	m, _ = e.Machine(ctx, m.ID)
+	if m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
+		t.Errorf("booting machine: %s %+v", m.Status, m.Progress)
+	}
+
+	c.advance(4 * time.Second)
 	m, _ = e.Machine(ctx, m.ID)
 	if m.Status != cloud.StatusRunning || !m.Access.Ready || m.Access.Command != "ssh debian@"+m.Addresses[0].IP || m.Access.Reach != cloud.ReachPrivate {
 		t.Errorf("running machine: %+v", m)
@@ -61,15 +71,28 @@ func TestRejectsMacOnlyNetworkAndQuota(t *testing.T) {
 	}
 
 	for _, s := range []cloud.Spec{
-		{Name: "big", ImageID: "1", SizeID: "xl", NetworkID: "14", KeyID: key},
-		{Name: "mid", ImageID: "1", SizeID: "l", NetworkID: "14", KeyID: key},
+		{Name: "big", ImageID: "1", SizeID: "m", NetworkID: "14", KeyID: key},
 	} {
 		if _, err := e.Create(ctx, s); err != nil {
 			t.Fatalf("%s: %v", s.Name, err)
 		}
 	}
-	_, err = e.Create(ctx, cloud.Spec{Name: "one-too-many", ImageID: "1", SizeID: "l", NetworkID: "14", KeyID: key})
+	_, err = e.Create(ctx, cloud.Spec{Name: "one-too-many", ImageID: "1", SizeID: "xl", NetworkID: "14", KeyID: key})
 	if !errors.As(err, &verr) || verr.Field != "sizeId" {
 		t.Errorf("over quota: %v", err)
+	}
+}
+
+func TestSeededFailure(t *testing.T) {
+	e := New(t.TempDir(), nil)
+	ms, _ := e.Machines(context.Background())
+	var failed *cloud.Machine
+	for i := range ms {
+		if ms[i].Name == "ci-runner" {
+			failed = &ms[i]
+		}
+	}
+	if failed == nil || failed.Status != cloud.StatusFailed || !failed.Progress.Failed || failed.Progress.Current != cloud.StageBooting {
+		t.Fatalf("%+v", failed)
 	}
 }

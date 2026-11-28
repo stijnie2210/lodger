@@ -15,7 +15,10 @@ type entry struct {
 	machine   cloud.Machine
 	createdAt time.Time
 	deletedAt time.Time
+	failAt    int
 }
+
+var stageStarts = [...]time.Duration{0, 2 * time.Second, 5 * time.Second, 9 * time.Second}
 
 type Engine struct {
 	mu       sync.Mutex
@@ -50,10 +53,17 @@ func New(home string, now func() time.Time) *Engine {
 		now = time.Now
 	}
 	e := &Engine{now: now, home: home, nextID: 100, nextIP: 10, machines: map[string]*entry{}}
-	seed := e.add(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"})
-	seed.createdAt = now().Add(-48 * time.Hour)
-	seed.machine.Created = seed.createdAt
+	e.seed(cloud.Spec{Name: "db-1", ImageID: "3", SizeID: "l", NetworkID: "12"}, 9*24*time.Hour, -1)
+	e.seed(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"}, 48*time.Hour, -1)
+	e.seed(cloud.Spec{Name: "ci-runner", ImageID: "1", SizeID: "s", NetworkID: "14"}, 3*time.Hour, cloud.StageBooting)
 	return e
+}
+
+func (e *Engine) seed(spec cloud.Spec, age time.Duration, failAt int) {
+	en := e.add(spec)
+	en.createdAt = e.now().Add(-age)
+	en.machine.Created = en.createdAt
+	en.failAt = failAt
 }
 
 func (e *Engine) Name() string { return "Demo" }
@@ -87,32 +97,47 @@ func (e *Engine) add(spec cloud.Spec) *entry {
 	case "12":
 		m.Addresses = []cloud.Address{{IP: fmt.Sprintf("10.42.7.%d", e.nextIP), Version: 4, Reach: cloud.ReachPrivate, Network: "internal"}}
 	}
-	en := &entry{machine: m, createdAt: e.now()}
+	en := &entry{machine: m, createdAt: e.now(), failAt: -1}
 	e.machines[id] = en
 	return en
 }
 
+var engineInfo = [...]string{"PENDING", "ACTIVE PROLOG", "ACTIVE BOOT", "ACTIVE RUNNING"}
+
 func (e *Engine) view(en *entry) cloud.Machine {
 	m := en.machine
 	age := e.now().Sub(en.createdAt)
+	current := cloud.StageQueued
+	for i, start := range stageStarts {
+		if age >= start {
+			current = i
+		}
+	}
+	failed := en.failAt >= 0 && current >= en.failAt
+	if failed {
+		current = en.failAt
+	}
+	var stamps [4]*time.Time
+	for i := 0; i <= current; i++ {
+		stamps[i] = cloud.Stamp(en.createdAt.Add(stageStarts[i]))
+	}
+	m.EngineInfo = engineInfo[current]
 	switch {
 	case !en.deletedAt.IsZero():
 		m.Status = cloud.StatusStopping
 		m.EngineInfo = "ACTIVE SHUTDOWN"
-	case age < 2*time.Second:
+	case failed:
+		m.Status = cloud.StatusFailed
+		m.EngineInfo = "ACTIVE BOOT_FAILURE"
+	case current == cloud.StageQueued:
 		m.Status = cloud.StatusQueued
-		m.EngineInfo = "PENDING"
-	case age < 5*time.Second:
-		m.Status = cloud.StatusStarting
-		m.EngineInfo = "ACTIVE PROLOG"
-	case age < 9*time.Second:
-		m.Status = cloud.StatusStarting
-		m.EngineInfo = "ACTIVE BOOT"
-	default:
+	case current == cloud.StageRunning:
 		m.Status = cloud.StatusRunning
-		m.EngineInfo = "ACTIVE RUNNING"
+	default:
+		m.Status = cloud.StatusStarting
 	}
 	m.Access = cloud.AccessFor(m)
+	m.Progress = cloud.NewProgress(current, failed, stamps)
 	return m
 }
 
