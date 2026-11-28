@@ -113,6 +113,7 @@ export interface Machine {
   mine: boolean
   access: Access
   progress: Progress
+  problem?: string
 }
 
 export interface Spec {

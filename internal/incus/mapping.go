@@ -223,6 +223,7 @@ const (
 	initRunning = "running"
 	initDone    = "done"
 	initError   = "error"
+	initTimeout = "timeout"
 )
 
 func parseCloudInitStatus(out string) string {
@@ -247,10 +248,11 @@ func parseCloudInitStatus(out string) string {
 }
 
 type pendingState struct {
-	since    time.Time
-	creating bool
-	deleting bool
-	err      string
+	since     time.Time
+	creating  bool
+	deleting  bool
+	createErr string
+	deleteErr string
 }
 
 func addresses(state *api.InstanceState, network string) []cloud.Address {
@@ -341,9 +343,9 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 	case p != nil && p.deleting:
 		m.Status = cloud.StatusStopping
 		current = cloud.StageRunning
-	case p != nil && p.err != "":
+	case p != nil && p.createErr != "":
 		m.Status = cloud.StatusFailed
-		m.EngineInfo = p.err
+		m.Problem = "Creating the machine failed: " + p.createErr
 		current = cloud.StagePreparing
 		failed = true
 	case inst.Status == "Running":
@@ -354,7 +356,12 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 		switch {
 		case initState == initError:
 			m.Status = cloud.StatusFailed
-			m.EngineInfo = "cloud-init reported an error, so your SSH key or SSH server may be missing"
+			m.Problem = "cloud-init reported an error, so your SSH key or the SSH server may be missing."
+			current = cloud.StageBooting
+			failed = true
+		case initState == initTimeout:
+			m.Status = cloud.StatusFailed
+			m.Problem = "cloud-init didn't finish within 20 minutes, so your SSH key or the SSH server may be missing."
 			current = cloud.StageBooting
 			failed = true
 		case initState == initRunning || !hasGlobalAddress(m.Addresses):
@@ -382,6 +389,9 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 	default:
 		m.Status = cloud.StatusUnknown
 		current = cloud.StageRunning
+	}
+	if p != nil && p.deleteErr != "" {
+		m.Problem = "Deleting failed: " + p.deleteErr
 	}
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	m.Access = cloud.AccessFor(m)

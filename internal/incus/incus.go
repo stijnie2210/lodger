@@ -158,7 +158,7 @@ func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error
 	}
 	e.mu.Lock()
 	for name, p := range e.pending {
-		if !seen[name] && (p.creating || p.err != "") {
+		if !seen[name] && (p.creating || p.createErr != "") {
 			out = append(out, pendingMachine(name, e.project, p))
 		}
 	}
@@ -171,7 +171,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 	inst, _, err := e.client.GetInstanceFull(id)
 	if err != nil {
 		if api.StatusErrorCheck(err, http.StatusNotFound) {
-			if p := e.pendingFor(id); p != nil && (p.creating || p.err != "") {
+			if p := e.pendingFor(id); p != nil && (p.creating || p.createErr != "") {
 				return pendingMachine(id, e.project, p), nil
 			}
 			return cloud.Machine{}, fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
@@ -225,6 +225,9 @@ func (e *Engine) waitForCloudInit(name string) {
 		time.Sleep(3 * time.Second)
 	}
 	e.log.Warn("cloud-init did not finish in time", "name", name, "after", cloudInitDeadline)
+	e.mu.Lock()
+	e.inits[name] = initTimeout
+	e.mu.Unlock()
 }
 
 func (e *Engine) exec(name string, cmd []string, timeout time.Duration) (string, int, error) {
@@ -295,7 +298,7 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 		if err != nil {
 			e.log.Error("creating machine failed", "name", spec.Name, "err", err)
 			p.creating = false
-			p.err = err.Error()
+			p.createErr = err.Error()
 			return
 		}
 		delete(e.pending, spec.Name)
@@ -310,11 +313,12 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 		if api.StatusErrorCheck(err, http.StatusNotFound) {
 			e.mu.Lock()
 			p, ok := e.pending[id]
-			if ok && p.err != "" {
+			gone := ok && p.createErr != ""
+			if gone {
 				delete(e.pending, id)
 			}
 			e.mu.Unlock()
-			if ok && p.err != "" {
+			if gone {
 				return nil
 			}
 			return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
@@ -339,7 +343,7 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 		if err != nil {
 			e.log.Error("deleting machine failed", "name", id, "err", err)
 			p.deleting = false
-			p.err = "Deleting failed: " + err.Error()
+			p.deleteErr = err.Error()
 			return
 		}
 		delete(e.pending, id)

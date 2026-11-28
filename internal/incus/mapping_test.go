@@ -126,8 +126,15 @@ func TestMachineStates(t *testing.T) {
 	if m := machine(creating, "acme", nil, initUnknown); m.Status != cloud.StatusStopped {
 		t.Errorf("stopped: %s", m.Status)
 	}
-	if m := machine(creating, "acme", &pendingState{since: time.Now(), err: "Failed creating instance from image"}, initUnknown); m.Status != cloud.StatusFailed || !m.Progress.Failed {
+	if m := machine(creating, "acme", &pendingState{since: time.Now(), createErr: "Failed creating instance from image"}, initUnknown); m.Status != cloud.StatusFailed || !m.Progress.Failed {
 		t.Errorf("failed create: %s %+v", m.Status, m.Progress)
+	}
+	if m := machine(creating, "acme", &pendingState{since: time.Now(), createErr: "boom"}, initUnknown); !strings.Contains(m.Problem, "Creating the machine failed: boom") {
+		t.Errorf("create problem: %q", m.Problem)
+	}
+	running := inst
+	if m := machine(running, "acme", &pendingState{since: time.Now(), deleteErr: "stop timed out"}, initDone); m.Status != cloud.StatusRunning || m.Problem != "Deleting failed: stop timed out" {
+		t.Errorf("failed delete keeps the real status: %s %q", m.Status, m.Problem)
 	}
 	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}, initUnknown); m.Status != cloud.StatusStopping {
 		t.Errorf("deleting: %s", m.Status)
@@ -223,8 +230,11 @@ func TestCloudInitGatesRunning(t *testing.T) {
 	if m := machine(inst, "acme", nil, initDone); m.Status != cloud.StatusRunning {
 		t.Errorf("cloud-init done: %s", m.Status)
 	}
-	if m := machine(inst, "acme", nil, initError); m.Status != cloud.StatusFailed || !m.Progress.Failed || !strings.Contains(m.EngineInfo, "cloud-init") {
+	if m := machine(inst, "acme", nil, initError); m.Status != cloud.StatusFailed || !m.Progress.Failed || !strings.Contains(m.Problem, "cloud-init") {
 		t.Errorf("cloud-init error: %s %+v", m.Status, m.Progress)
+	}
+	if m := machine(inst, "acme", nil, initTimeout); m.Status != cloud.StatusFailed || !strings.Contains(m.Problem, "20 minutes") {
+		t.Errorf("cloud-init timeout: %s %q", m.Status, m.Problem)
 	}
 }
 

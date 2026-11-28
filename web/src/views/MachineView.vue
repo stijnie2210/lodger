@@ -130,6 +130,11 @@ async function remove() {
         <StatusLine :machine="machine" :now="now" class="status" />
       </div>
 
+      <div v-if="machine.problem && machine.status !== 'failed'" class="notice stale">
+        <AlertTriangle :size="20" aria-hidden="true" />
+        <p>{{ machine.problem }}</p>
+      </div>
+
       <div v-if="error" class="notice stale" role="alert">
         <AlertTriangle :size="20" aria-hidden="true" />
         <p><strong>This page may be out of date.</strong> {{ error }}</p>
@@ -146,8 +151,8 @@ async function remove() {
 
           <template v-if="machine.status === 'failed'">
             <p class="failed-text">
-              {{ statusLine(machine) }}. Lodger can't repair a failed boot: delete the machine and create it again,
-              or ask your provider to look at it.
+              {{ machine.problem || `${statusLine(machine)}.` }} Lodger can't repair this: delete the machine and create
+              it again, or ask your provider to look at it.
             </p>
           </template>
 

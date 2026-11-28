@@ -151,4 +151,5 @@ type Machine struct {
 	Mine       bool      `json:"mine"`
 	Access     Access    `json:"access"`
 	Progress   Progress  `json:"progress"`
+	Problem    string    `json:"problem,omitempty"`
 }
