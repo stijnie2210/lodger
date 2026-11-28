@@ -150,7 +150,37 @@ func machine(v *vm.VM, imageNames map[string]string) cloud.Machine {
 		m.Addresses = append(m.Addresses, nicAddresses(nic)...)
 	}
 	m.Access = cloud.AccessFor(m)
+	m.Progress = progress(v, state, lcm, m.Status)
 	return m
+}
+
+func stage(state, lcm string) int {
+	switch state {
+	case "INIT", "PENDING", "HOLD", "CLONING", "CLONING_FAILURE":
+		return cloud.StageQueued
+	case "ACTIVE":
+	default:
+		return cloud.StageRunning
+	}
+	switch {
+	case strings.HasPrefix(lcm, "PROLOG"):
+		return cloud.StagePreparing
+	case strings.HasPrefix(lcm, "BOOT"), lcm == "LCM_INIT":
+		return cloud.StageBooting
+	default:
+		return cloud.StageRunning
+	}
+}
+
+func progress(v *vm.VM, state, lcm string, st cloud.Status) cloud.Progress {
+	var stamps [4]*time.Time
+	stamps[cloud.StageQueued] = cloud.Stamp(time.Unix(int64(v.STime), 0))
+	if n := len(v.HistoryRecords); n > 0 {
+		h := v.HistoryRecords[n-1]
+		stamps[cloud.StagePreparing] = cloud.Stamp(time.Unix(int64(h.PSTime), 0))
+		stamps[cloud.StageBooting] = cloud.Stamp(time.Unix(int64(h.RSTime), 0))
+	}
+	return cloud.NewProgress(stage(state, lcm), st == cloud.StatusFailed, stamps)
 }
 
 func nicAddresses(nic shared.NIC) []cloud.Address {

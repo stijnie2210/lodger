@@ -132,7 +132,7 @@ func (e *Engine) imageNames(ctx context.Context) map[string]string {
 }
 
 func (e *Engine) Machines(ctx context.Context) ([]cloud.Machine, error) {
-	pool, err := e.ctrl.VMs().InfoContext(ctx)
+	pool, err := e.ctrl.VMs().InfoExtendedContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing machines: %w", err)
 	}

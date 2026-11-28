@@ -129,4 +129,5 @@ type Machine struct {
 	Addresses  []Address `json:"addresses"`
 	Created    time.Time `json:"created"`
 	Access     Access    `json:"access"`
+	Progress   Progress  `json:"progress"`
 }

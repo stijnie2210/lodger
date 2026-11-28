@@ -201,3 +201,34 @@ func TestProfileKeys(t *testing.T) {
 		t.Errorf("%+v", keys)
 	}
 }
+
+func TestProgress(t *testing.T) {
+	var v vm.VM
+	load(t, "vm.xml", &v)
+	m := machine(&v, nil)
+	p := m.Progress
+	if p.Current != cloud.StageRunning || p.Failed || len(p.Stages) != 4 {
+		t.Fatalf("%+v", p)
+	}
+	if p.Stages[0].At == nil || p.Stages[0].At.Unix() != 1764000000 || p.Stages[1].At.Unix() != 1764000006 || p.Stages[2].At.Unix() != 1764000020 {
+		t.Errorf("stamps: %+v", p.Stages)
+	}
+	if p.Stages[3].At != nil {
+		t.Errorf("OpenNebula has no running timestamp, got %v", p.Stages[3].At)
+	}
+
+	cases := map[[2]string]int{
+		{"PENDING", ""}:              cloud.StageQueued,
+		{"ACTIVE", "PROLOG"}:         cloud.StagePreparing,
+		{"ACTIVE", "PROLOG_FAILURE"}: cloud.StagePreparing,
+		{"ACTIVE", "BOOT"}:           cloud.StageBooting,
+		{"ACTIVE", "BOOT_FAILURE"}:   cloud.StageBooting,
+		{"ACTIVE", "RUNNING"}:        cloud.StageRunning,
+		{"POWEROFF", ""}:             cloud.StageRunning,
+	}
+	for in, want := range cases {
+		if got := stage(in[0], in[1]); got != want {
+			t.Errorf("stage(%s, %s) = %d, want %d", in[0], in[1], got, want)
+		}
+	}
+}
