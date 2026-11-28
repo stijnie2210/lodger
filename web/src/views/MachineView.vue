@@ -157,7 +157,7 @@ async function remove() {
             </p>
           </template>
 
-          <template v-if="access?.command">
+          <template v-if="access?.command && machine.status !== 'failed'">
             <div class="command" :class="{ dim: !access.ready }">
               <code id="ssh-command" class="mono">{{ access.command }}</code>
               <button
@@ -207,7 +207,7 @@ async function remove() {
         </section>
       </div>
 
-      <section class="danger" aria-labelledby="danger-title">
+      <section class="delete-zone" aria-labelledby="danger-title">
         <h2 id="danger-title" class="section-title">Delete this machine</h2>
         <p class="muted">Deleting removes the machine and its disk. It can't be undone.</p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
@@ -298,7 +298,7 @@ async function remove() {
 .addr + .addr { margin-top: 8px; }
 .small { font-size: 14px; font-weight: 500; }
 
-.danger {
+.delete-zone {
   margin-top: 72px;
   padding-top: 28px;
   border-top: 1px solid var(--rule);

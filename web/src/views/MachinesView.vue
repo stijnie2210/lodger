@@ -89,7 +89,7 @@ function open(m: Machine, event: MouseEvent) {
         <span>Machine</span><span>Progress</span><span>Address</span><span>Size</span><span>Created</span>
       </div>
       <ul class="machines">
-        <li v-for="m in machines" :key="m.id" class="row" :class="m.status" @click="open(m, $event)">
+        <li v-for="m in machines" :key="m.id" class="row" @click="open(m, $event)">
           <div class="who">
             <RouterLink :to="{ name: 'machine', params: { id: m.id } }" class="name">{{ m.name }}</RouterLink>
             <p class="muted small">{{ m.image || 'Unknown image' }}</p>

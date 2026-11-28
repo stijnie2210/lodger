@@ -261,11 +261,17 @@ async function submit() {
       <aside class="label-wrap" aria-labelledby="label-title">
         <div class="label">
           <h2 id="label-title" class="visually-hidden">Summary</h2>
-          <p class="label-name" :class="{ empty: !form.name }">{{ form.name || 'unnamed' }}</p>
+          <p class="label-name" :class="{ empty: !form.name }">{{ form.name || 'No name yet' }}</p>
           <dl class="facts">
             <div><dt>Image</dt><dd>{{ image?.name ?? 'Not chosen' }}</dd></div>
             <div><dt>Size</dt><dd>{{ size ? sizeText(size.cpu, size.memoryMB) : 'Not chosen' }}</dd></div>
-            <div><dt>Network</dt><dd>{{ network ? `${network.name}, ${network.reach === 'public' ? 'public' : 'private'}` : 'Not chosen' }}</dd></div>
+            <div>
+              <dt>Network</dt>
+              <dd>
+                {{ network?.name ?? 'Not chosen' }}
+                <span v-if="network" class="dd-note">{{ network.reach === 'public' ? 'Public address' : 'Private address' }}</span>
+              </dd>
+            </div>
             <div><dt>Key</dt><dd>{{ key?.label ?? 'Not chosen' }}</dd></div>
             <div><dt>Log in as</dt><dd class="mono">{{ image?.user || 'root' }}</dd></div>
           </dl>
@@ -321,7 +327,7 @@ legend { padding: 0; margin-bottom: 12px; }
 
 .options { display: grid; gap: 8px; }
 .images { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
-.sizes { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.sizes { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 
 .option {
   display: flex;
@@ -371,7 +377,8 @@ legend { padding: 0; margin-bottom: 12px; }
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.label-name.empty { color: var(--rule); }
+.label-name.empty { color: var(--muted); }
+.dd-note { display: block; color: var(--muted); font-weight: 500; font-size: 14px; }
 .facts { margin: 0; display: grid; border-top: 1px solid var(--rule-soft); }
 .facts div {
   display: grid;
