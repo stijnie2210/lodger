@@ -1,3 +1,327 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { AlertTriangle, ArrowLeft, Check, Copy, Trash2 } from 'lucide-vue-next'
+import { api, ApiError } from '../api'
+import { ago, reachText, settled, size, stampTime, statusLine } from '../format'
+import { refreshOffer, shared } from '../state'
+import type { Machine } from '../types'
+import RouteLine from '../components/RouteLine.vue'
+import StatusLine from '../components/StatusLine.vue'
+import { useNow } from '../useNow'
+import { usePoll } from '../usePoll'
+
+const props = defineProps<{ id: string }>()
+const router = useRouter()
+const now = useNow(1000)
+
+const machine = ref<Machine | null>(null)
+const missing = ref(false)
+const error = ref('')
+const announcement = ref('')
+const deleting = ref(false)
+const confirming = ref(false)
+const deleteError = ref('')
+const copied = ref(false)
+
+const poll = usePoll(async () => {
+  try {
+    const m = await api.machine(props.id)
+    machine.value = m
+    error.value = ''
+    return settled(m.status) ? 15000 : 1500
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      if (deleting.value || machine.value?.status === 'stopping') {
+        refreshOffer()
+        router.replace({ name: 'machines' })
+        return 60000
+      }
+      missing.value = true
+      return 60000
+    }
+    error.value = e instanceof ApiError ? e.message : String(e)
+    return 10000
+  }
+})
+
+watch(
+  () => machine.value && `${machine.value.status}:${machine.value.progress.current}`,
+  (next, prev) => {
+    if (!prev || !next || !machine.value) return
+    announcement.value = `${machine.value.name}: ${statusLine(machine.value)}`
+    if (machine.value.status === 'running' && !prev.startsWith('running')) {
+      announcement.value = `${machine.value.name} is running. You can connect now.`
+    }
+  },
+)
+
+watch(
+  () => machine.value?.name,
+  (name) => {
+    if (name) document.title = `${name} | Lodger`
+  },
+)
+
+const access = computed(() => machine.value?.access)
+
+async function copy() {
+  const cmd = access.value?.command
+  if (!cmd) return
+  try {
+    await navigator.clipboard.writeText(cmd)
+  } catch {
+    const range = document.createRange()
+    const el = document.getElementById('ssh-command')
+    if (!el) return
+    range.selectNodeContents(el)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+    document.execCommand('copy')
+  }
+  copied.value = true
+  window.setTimeout(() => (copied.value = false), 2000)
+}
+
+async function askDelete() {
+  confirming.value = true
+  await nextTick()
+  document.getElementById('confirm-delete')?.focus()
+}
+
+async function cancelDelete() {
+  confirming.value = false
+  await nextTick()
+  document.getElementById('start-delete')?.focus()
+}
+
+async function remove() {
+  if (!machine.value) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    await api.remove(machine.value.id)
+    announcement.value = `Deleting ${machine.value.name}.`
+    confirming.value = false
+    poll.now()
+  } catch (e) {
+    deleting.value = false
+    deleteError.value = e instanceof ApiError ? e.message : String(e)
+  }
+}
+</script>
+
 <template>
-  <div class="page"><p>Coming next.</p></div>
+  <div class="page">
+    <RouterLink to="/" class="back"><ArrowLeft :size="18" aria-hidden="true" />Machines</RouterLink>
+    <p class="visually-hidden" aria-live="polite">{{ announcement }}</p>
+
+    <section v-if="missing" class="gone">
+      <h1 class="title">Machine not found</h1>
+      <p class="muted">It may have been deleted, or it belongs to someone you can't see.</p>
+      <RouterLink to="/" class="button quiet">Back to machines</RouterLink>
+    </section>
+
+    <div v-else-if="error && !machine" class="notice" role="alert">
+      <AlertTriangle :size="20" aria-hidden="true" />
+      <p><strong>Lodger can't load this machine.</strong> {{ error }}</p>
+    </div>
+
+    <p v-else-if="!machine" class="muted" role="status">Loading…</p>
+
+    <template v-else>
+      <div class="head">
+        <h1 class="title name">{{ machine.name }}</h1>
+        <StatusLine :machine="machine" :now="now" class="status" />
+      </div>
+
+      <div v-if="error" class="notice stale" role="alert">
+        <AlertTriangle :size="20" aria-hidden="true" />
+        <p><strong>This page may be out of date.</strong> {{ error }}</p>
+      </div>
+
+      <section class="route-card" aria-labelledby="route-title">
+        <h2 id="route-title" class="visually-hidden">Progress</h2>
+        <RouteLine :progress="machine.progress" :status="machine.status" full />
+      </section>
+
+      <div class="grid">
+        <section class="connect" :class="{ waiting: !access?.ready }" aria-labelledby="connect-title">
+          <h2 id="connect-title" class="section-title">Connect</h2>
+
+          <template v-if="machine.status === 'failed'">
+            <p class="failed-text">
+              {{ statusLine(machine) }}. Lodger can't fix this from your side: delete the machine and create it again,
+              or ask your provider to look at it.
+            </p>
+          </template>
+
+          <template v-if="access?.command">
+            <div class="command" :class="{ dim: !access.ready }">
+              <code id="ssh-command" class="mono">{{ access.command }}</code>
+              <button
+                class="button copy"
+                :class="{ quiet: !access.ready }"
+                type="button"
+                :aria-label="copied ? 'Copied' : 'Copy SSH command'"
+                @click="copy"
+              >
+                <Check v-if="copied" :size="18" aria-hidden="true" />
+                <Copy v-else :size="18" aria-hidden="true" />
+                <span aria-hidden="true">{{ copied ? 'Copied' : 'Copy' }}</span>
+              </button>
+            </div>
+            <p class="hint">{{ access.hint }}</p>
+          </template>
+          <p v-else-if="machine.status !== 'failed'" class="hint">{{ access?.hint }}</p>
+        </section>
+
+        <section class="plate" aria-labelledby="plate-title">
+          <h2 id="plate-title" class="visually-hidden">Details</h2>
+          <dl>
+            <div><dt>Image</dt><dd>{{ machine.image || 'Unknown' }}</dd></div>
+            <div><dt>Size</dt><dd>{{ size(machine.cpu, machine.memoryMB) }}</dd></div>
+            <div>
+              <dt>Addresses</dt>
+              <dd>
+                <template v-if="machine.addresses?.length">
+                  <span v-for="a in machine.addresses" :key="a.ip" class="addr">
+                    <span class="mono">{{ a.ip }}</span>
+                    <span class="muted small">{{ reachText(a.reach) }}, on {{ a.network }}</span>
+                  </span>
+                </template>
+                <span v-else class="muted">None yet</span>
+              </dd>
+            </div>
+            <div><dt>Log in as</dt><dd class="mono">{{ machine.user || 'root' }}</dd></div>
+            <div>
+              <dt>Created</dt>
+              <dd><time :datetime="machine.created" :title="stampTime(machine.created)">{{ ago(machine.created, now) }}</time></dd>
+            </div>
+            <div>
+              <dt>Reported by {{ shared.engine || 'the cloud' }}</dt>
+              <dd class="mono small">{{ machine.engineInfo || 'Nothing' }}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <section class="danger" aria-labelledby="danger-title">
+        <h2 id="danger-title" class="section-title">Delete this machine</h2>
+        <p class="muted">Deleting removes the machine and its disk. It can't be undone.</p>
+        <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
+        <div v-if="machine.status === 'stopping'" class="muted" role="status">Deleting. You'll go back to your machines once it's gone.</div>
+        <div v-else-if="!confirming">
+          <button id="start-delete" class="button danger" type="button" @click="askDelete">
+            <Trash2 :size="18" aria-hidden="true" />Delete machine
+          </button>
+        </div>
+        <div v-else class="confirm" role="group" aria-labelledby="confirm-text">
+          <p id="confirm-text"><strong>Delete {{ machine.name }}?</strong> Its disk goes with it.</p>
+          <div class="confirm-actions">
+            <button id="confirm-delete" class="button danger solid" type="button" :disabled="deleting" @click="remove">
+              {{ deleting ? 'Deleting…' : `Delete ${machine.name}` }}
+            </button>
+            <button class="button quiet" type="button" @click="cancelDelete">Keep it</button>
+          </div>
+        </div>
+      </section>
+    </template>
+  </div>
 </template>
+
+<style scoped>
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+.back:hover { color: var(--ink); text-decoration: underline; }
+
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin-bottom: 28px; }
+.name { overflow-wrap: anywhere; }
+.status { font-size: 18px; }
+
+.stale { margin-bottom: 20px; }
+
+.route-card { background: var(--label); padding: 28px 32px 24px; margin-bottom: 16px; }
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.connect { background: var(--label); padding: 28px 32px; display: grid; gap: 16px; }
+
+.command {
+  display: flex;
+  align-items: stretch;
+  border: 2px solid var(--ink);
+  background: var(--hall);
+}
+.command code {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 18px;
+  font-size: clamp(16px, 2vw, 22px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.command.dim { border-color: var(--rule); }
+.command.dim code { color: var(--muted); }
+.copy { min-height: auto; border-width: 0 0 0 2px; border-color: var(--ink); }
+.dim .copy { border-color: var(--rule); }
+.hint { max-width: 62ch; }
+.failed-text { max-width: 62ch; color: var(--fail); font-weight: 600; }
+
+.plate { background: var(--label); padding: 12px 28px; }
+.plate dl { margin: 0; }
+.plate dl > div {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.plate dl > div:last-child { border-bottom: 0; }
+.plate dt { color: var(--muted); font-size: 14px; padding-top: 2px; }
+.plate dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.addr { display: flex; flex-direction: column; }
+.addr + .addr { margin-top: 8px; }
+.small { font-size: 14px; font-weight: 500; }
+
+.danger {
+  margin-top: 72px;
+  padding-top: 28px;
+  border-top: 1px solid var(--rule);
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  max-width: 640px;
+}
+.error { color: var(--fail); font-weight: 600; }
+.confirm { display: grid; gap: 12px; }
+.confirm-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.gone { display: grid; gap: 16px; justify-items: start; }
+
+@media (max-width: 960px) {
+  .grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .page { padding-top: 24px; }
+  .route-card, .connect { padding: 20px 16px; }
+  .plate { padding: 4px 16px; }
+  .plate dl > div { grid-template-columns: 1fr; gap: 2px; }
+  .command { flex-direction: column; }
+  .copy { border-width: 2px 0 0; justify-content: center; min-height: 44px; }
+}
+</style>
