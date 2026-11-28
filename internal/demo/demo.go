@@ -1,0 +1,207 @@
+package demo
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+type entry struct {
+	machine   cloud.Machine
+	createdAt time.Time
+	deletedAt time.Time
+}
+
+type Engine struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	home     string
+	nextID   int
+	nextIP   int
+	machines map[string]*entry
+}
+
+var images = []cloud.Image{
+	{ID: "1", Name: "Ubuntu 26.04", Description: "Ubuntu Server LTS", User: "ubuntu", CPU: 1, MemoryMB: 2048},
+	{ID: "2", Name: "Debian 13", Description: "Debian stable, minimal", User: "debian", CPU: 1, MemoryMB: 1024},
+	{ID: "3", Name: "Rocky Linux 10", Description: "RHEL-compatible", User: "rocky", CPU: 1, MemoryMB: 2048},
+}
+
+var networks = []cloud.Network{
+	{ID: "14", Name: "public", Reach: cloud.ReachPublic, FreeIPs: 8, Usable: true},
+	{ID: "12", Name: "internal", Reach: cloud.ReachPrivate, FreeIPs: 47, Usable: true},
+	{ID: "17", Name: "storage-l2", Reach: cloud.ReachNone, Problem: "This network only hands out MAC addresses, no IPs. A machine on it would boot without an address."},
+}
+
+var demoKey = cloud.ParseAuthorizedKeys("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoKeyOnlyForTheDemoEngine demo@lodger", "demo")
+
+const (
+	quotaCPU    = 16
+	quotaMemory = 32768
+)
+
+func New(home string, now func() time.Time) *Engine {
+	if now == nil {
+		now = time.Now
+	}
+	e := &Engine{now: now, home: home, nextID: 100, nextIP: 10, machines: map[string]*entry{}}
+	seed := e.add(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"})
+	seed.createdAt = now().Add(-48 * time.Hour)
+	seed.machine.Created = seed.createdAt
+	return e
+}
+
+func (e *Engine) Name() string { return "Demo" }
+
+func (e *Engine) add(spec cloud.Spec) *entry {
+	img := images[0]
+	for _, i := range images {
+		if i.ID == spec.ImageID {
+			img = i
+		}
+	}
+	size, _ := cloud.SizeByID(spec.SizeID)
+	id := strconv.Itoa(e.nextID)
+	e.nextID++
+	m := cloud.Machine{
+		ID:       id,
+		Name:     spec.Name,
+		CPU:      size.CPU,
+		MemoryMB: size.MemoryMB,
+		Image:    img.Name,
+		User:     img.User,
+		Created:  e.now(),
+	}
+	e.nextIP++
+	switch spec.NetworkID {
+	case "14":
+		m.Addresses = []cloud.Address{
+			{IP: fmt.Sprintf("203.0.113.%d", e.nextIP), Version: 4, Reach: cloud.ReachPublic, Network: "public"},
+			{IP: fmt.Sprintf("2001:db8:100::%x", e.nextIP), Version: 6, Reach: cloud.ReachPublic, Network: "public"},
+		}
+	case "12":
+		m.Addresses = []cloud.Address{{IP: fmt.Sprintf("10.42.7.%d", e.nextIP), Version: 4, Reach: cloud.ReachPrivate, Network: "internal"}}
+	}
+	en := &entry{machine: m, createdAt: e.now()}
+	e.machines[id] = en
+	return en
+}
+
+func (e *Engine) view(en *entry) cloud.Machine {
+	m := en.machine
+	age := e.now().Sub(en.createdAt)
+	switch {
+	case !en.deletedAt.IsZero():
+		m.Status = cloud.StatusStopping
+		m.EngineInfo = "ACTIVE SHUTDOWN"
+	case age < 2*time.Second:
+		m.Status = cloud.StatusQueued
+		m.EngineInfo = "PENDING"
+	case age < 5*time.Second:
+		m.Status = cloud.StatusStarting
+		m.EngineInfo = "ACTIVE PROLOG"
+	case age < 9*time.Second:
+		m.Status = cloud.StatusStarting
+		m.EngineInfo = "ACTIVE BOOT"
+	default:
+		m.Status = cloud.StatusRunning
+		m.EngineInfo = "ACTIVE RUNNING"
+	}
+	m.Access = cloud.AccessFor(m)
+	return m
+}
+
+func (e *Engine) reap() {
+	for id, en := range e.machines {
+		if !en.deletedAt.IsZero() && e.now().Sub(en.deletedAt) > 4*time.Second {
+			delete(e.machines, id)
+		}
+	}
+}
+
+func (e *Engine) quota() cloud.Quota {
+	q := cloud.Quota{
+		CPU:      cloud.Limit{Max: quotaCPU},
+		MemoryMB: cloud.Limit{Max: quotaMemory},
+		VMs:      cloud.Limit{Unlimited: true},
+	}
+	for _, en := range e.machines {
+		q.CPU.Used += float64(en.machine.CPU)
+		q.MemoryMB.Used += float64(en.machine.MemoryMB)
+		q.VMs.Used++
+	}
+	return q
+}
+
+func (e *Engine) offer() cloud.Offer {
+	q := e.quota()
+	keys := cloud.LocalKeys(e.home)
+	if len(keys) == 0 {
+		keys = demoKey
+	}
+	return cloud.Offer{
+		Images:   slices.Clone(images),
+		Sizes:    cloud.Sizes(q),
+		Networks: slices.Clone(networks),
+		Keys:     keys,
+		Quota:    q,
+	}
+}
+
+func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reap()
+	return e.offer(), nil
+}
+
+func (e *Engine) Machines(ctx context.Context) ([]cloud.Machine, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reap()
+	out := make([]cloud.Machine, 0, len(e.machines))
+	for _, en := range e.machines {
+		out = append(out, e.view(en))
+	}
+	slices.SortFunc(out, func(a, b cloud.Machine) int { return b.Created.Compare(a.Created) })
+	return out, nil
+}
+
+func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reap()
+	en, ok := e.machines[id]
+	if !ok {
+		return cloud.Machine{}, fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	return e.view(en), nil
+}
+
+func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reap()
+	if err := cloud.Validate(spec, e.offer()); err != nil {
+		return cloud.Machine{}, err
+	}
+	return e.view(e.add(spec)), nil
+}
+
+func (e *Engine) Delete(ctx context.Context, id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	if en.deletedAt.IsZero() {
+		en.deletedAt = e.now()
+	}
+	return nil
+}
