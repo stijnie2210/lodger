@@ -83,7 +83,7 @@ Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 2
 - [x] `vmpool.infoextended` returns NIC addresses and the history record
 - [x] `user.info` with id `-1` returns the current user, and a normal user may read their own group (for group quota)
 - [x] the network pool includes address ranges, without `USED_LEASES` per range
-- [ ] quota values `-1` and `-2` mean default and unlimited (the lab group has a plain quota; not yet tested with defaults)
+- [x] quota values `-1` (use the default quota) and `-2` (unlimited) are resolved as assumed, and the tightest of user and group wins (tested with a group CPU of `-1` against a default of 5, a group memory of `-2`, and a user limit of 2 machines under a group limit of 6)
 
 ## Verified on Incus
 
