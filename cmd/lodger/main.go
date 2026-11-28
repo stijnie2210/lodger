@@ -31,7 +31,7 @@ func main() {
 func run(log *slog.Logger) error {
 	addr := flag.String("addr", "127.0.0.1:7878", "address to listen on")
 	useDemo := flag.Bool("demo", false, "use the built-in demo engine instead of a real cloud")
-	endpoint := flag.String("endpoint", "", "OpenNebula XML-RPC endpoint (default $ONE_XMLRPC or http://localhost:2633/RPC2)")
+	endpoint := flag.String("endpoint", "", "OpenNebula XML-RPC endpoint, e.g. https://cloud.example.net/RPC2 (required unless -demo)")
 	authFile := flag.String("auth", "", "file with user:password for OpenNebula (default $ONE_AUTH or ~/.one/one_auth)")
 	flag.Parse()
 
@@ -86,10 +86,11 @@ func pickEngine(ctx context.Context, log *slog.Logger, useDemo bool, endpoint, a
 		home, _ := os.UserHomeDir()
 		return demo.New(home, nil), nil
 	}
-	cfg := opennebula.ConfigFromEnv()
-	if endpoint != "" {
-		cfg.Endpoint = endpoint
+	if endpoint == "" {
+		return nil, errors.New("tell Lodger which cloud to use with -endpoint, or run it with -demo.\nLodger ignores ONE_XMLRPC on purpose, so it never acts on a cloud you didn't name")
 	}
+	cfg := opennebula.ConfigFromEnv()
+	cfg.Endpoint = endpoint
 	if authFile != "" {
 		cfg.AuthFile = authFile
 	}

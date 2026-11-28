@@ -30,17 +30,19 @@ type Engine struct {
 
 func ConfigFromEnv() Config {
 	home, _ := os.UserHomeDir()
-	cfg := Config{Endpoint: os.Getenv("ONE_XMLRPC"), AuthFile: os.Getenv("ONE_AUTH"), Home: home}
-	if cfg.Endpoint == "" {
-		cfg.Endpoint = "http://localhost:2633/RPC2"
-	}
+	cfg := Config{AuthFile: os.Getenv("ONE_AUTH"), Home: home}
 	if cfg.AuthFile == "" {
 		cfg.AuthFile = filepath.Join(home, ".one", "one_auth")
 	}
 	return cfg
 }
 
+var ErrNoEndpoint = errors.New("no OpenNebula endpoint given")
+
 func New(cfg Config) (*Engine, error) {
+	if cfg.Endpoint == "" {
+		return nil, ErrNoEndpoint
+	}
 	user, pass, err := readAuth(cfg.AuthFile)
 	if err != nil {
 		return nil, err
@@ -187,14 +189,11 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	ctl := e.ctrl.VM(n)
-	if err := ctl.TerminateContext(ctx); err != nil {
+	if err := e.ctrl.VM(n).TerminateContext(ctx); err != nil {
 		if isNotFound(err) {
 			return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
 		}
-		if hardErr := ctl.TerminateHardContext(ctx); hardErr != nil {
-			return errors.Join(err, hardErr)
-		}
+		return fmt.Errorf("deleting machine %s: %w", id, err)
 	}
 	return nil
 }

@@ -24,19 +24,19 @@ Open http://127.0.0.1:7878. The demo has a public, a private and a MAC-only netw
 ```sh
 echo 'username:password' > ~/.one/one_auth
 chmod 600 ~/.one/one_auth
-ONE_XMLRPC=https://cloud.example.net/RPC2 ./lodger
+./lodger -endpoint https://cloud.example.net/RPC2
 ```
 
 | Flag | Default | |
 |---|---|---|
 | `-addr` | `127.0.0.1:7878` | Where the web UI listens |
-| `-endpoint` | `$ONE_XMLRPC`, else `http://localhost:2633/RPC2` | OpenNebula XML-RPC endpoint |
+| `-endpoint` | none, required | OpenNebula XML-RPC endpoint. Lodger ignores `ONE_XMLRPC` on purpose, so a variable you exported for the CLI never points it at a cloud you didn't name |
 | `-auth` | `$ONE_AUTH`, else `~/.one/one_auth` | File with `user:password` |
 | `-demo` | off | Use the demo engine instead |
 
 On start Lodger logs the OpenNebula version it connected to.
 
-Lodger acts with your cloud credentials. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
+Lodger acts with your cloud credentials and can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
 
 ## What Lodger does for you on OpenNebula
 
