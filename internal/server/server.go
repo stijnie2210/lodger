@@ -1,0 +1,163 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+type Server struct {
+	engine cloud.Engine
+	assets fs.FS
+	log    *slog.Logger
+}
+
+func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []string) http.Handler {
+	s := &Server{engine: engine, assets: assets, log: log}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/engine", s.info)
+	mux.HandleFunc("GET /api/offer", s.offer)
+	mux.HandleFunc("GET /api/machines", s.machines)
+	mux.HandleFunc("POST /api/machines", s.create)
+	mux.HandleFunc("GET /api/machines/{id}", s.machine)
+	mux.HandleFunc("DELETE /api/machines/{id}", s.remove)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "unknown endpoint", "")
+	})
+	mux.Handle("/", s.spa())
+	return hostCheck(allowedHosts, sameOrigin(mux))
+}
+
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"name": s.engine.Name()})
+}
+
+func (s *Server) offer(w http.ResponseWriter, r *http.Request) {
+	o, err := s.engine.Offer(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, o)
+}
+
+func (s *Server) machines(w http.ResponseWriter, r *http.Request) {
+	ms, err := s.engine.Machines(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ms)
+}
+
+func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
+	m, err := s.engine.Machine(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *Server) create(w http.ResponseWriter, r *http.Request) {
+	var spec cloud.Spec
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		writeError(w, http.StatusBadRequest, "The request is not valid JSON for a new machine.", "")
+		return
+	}
+	m, err := s.engine.Create(r.Context(), spec)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("machine created", "id", m.ID, "name", m.Name)
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
+	if err := s.engine.Delete(r.Context(), r.PathValue("id")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("machine deleted", "id", r.PathValue("id"))
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	var verr cloud.ValidationError
+	switch {
+	case errors.As(err, &verr):
+		writeError(w, http.StatusUnprocessableEntity, verr.Message, verr.Field)
+	case errors.Is(err, cloud.ErrNotFound):
+		writeError(w, http.StatusNotFound, "That machine doesn't exist (anymore).", "")
+	default:
+		s.log.Error("engine call failed", "err", err)
+		writeError(w, http.StatusBadGateway, s.engine.Name()+" returned an error: "+err.Error(), "")
+	}
+}
+
+func (s *Server) spa() http.Handler {
+	files := http.FileServerFS(s.assets)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path != "" {
+			if _, err := fs.Stat(s.assets, path); err == nil {
+				if strings.HasPrefix(path, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				files.ServeHTTP(w, r)
+				return
+			}
+		}
+		index, err := fs.ReadFile(s.assets, "index.html")
+		if err != nil {
+			http.Error(w, "The web UI is not built. Run `make build`, or `make dev` for development.", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(index)
+	})
+}
+
+func hostCheck(allowed []string, next http.Handler) http.Handler {
+	ok := map[string]bool{}
+	for _, h := range allowed {
+		ok[strings.ToLower(h)] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.Trim(host, "[]")
+		if !ok[host] {
+			http.Error(w, "Lodger only answers on the host it listens on.", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func sameOrigin(next http.Handler) http.Handler {
+	protect := http.NewCrossOriginProtection()
+	return protect.Handler(next)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, message, field string) {
+	writeJSON(w, status, map[string]string{"error": message, "field": field})
+}

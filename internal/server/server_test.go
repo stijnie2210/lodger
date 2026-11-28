@@ -1,0 +1,120 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+	"github.com/stijnie2210/lodger/internal/demo"
+)
+
+func newTestServer(t *testing.T) http.Handler {
+	assets := fstest.MapFS{
+		"index.html":        {Data: []byte("<!doctype html><title>Lodger</title>")},
+		"assets/app-abc.js": {Data: []byte("console.log(1)")},
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return New(demo.New(t.TempDir(), nil), assets, log, []string{"localhost", "127.0.0.1", "::1"})
+}
+
+func do(h http.Handler, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Host = "127.0.0.1:7878"
+	for k, v := range headers {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestCreateFlow(t *testing.T) {
+	h := newTestServer(t)
+
+	rec := do(h, "GET", "/api/offer", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("offer: %d %s", rec.Code, rec.Body)
+	}
+	var offer cloud.Offer
+	json.Unmarshal(rec.Body.Bytes(), &offer)
+
+	body := `{"name":"api-1","imageId":"1","sizeId":"s","networkId":"14","keyId":"` + offer.Keys[0].ID + `"}`
+	rec = do(h, "POST", "/api/machines", body, map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var m cloud.Machine
+	json.Unmarshal(rec.Body.Bytes(), &m)
+
+	rec = do(h, "GET", "/api/machines/"+m.ID, "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"api-1"`) {
+		t.Errorf("get: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = do(h, "DELETE", "/api/machines/"+m.ID, "", nil)
+	if rec.Code != http.StatusAccepted {
+		t.Errorf("delete: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestValidationErrorNamesTheField(t *testing.T) {
+	h := newTestServer(t)
+	rec := do(h, "POST", "/api/machines", `{"name":"Bad Name!","imageId":"1","sizeId":"s","networkId":"14","keyId":"x"}`, nil)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"field":"name"`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestUnknownFieldsAndMissingMachine(t *testing.T) {
+	h := newTestServer(t)
+	if rec := do(h, "POST", "/api/machines", `{"name":"a","cpu":64}`, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown field: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/machines/999999", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("missing machine: %d", rec.Code)
+	}
+}
+
+func TestRejectsOtherHosts(t *testing.T) {
+	h := newTestServer(t)
+	rec := do(h, "GET", "/api/offer", "", map[string]string{"Host": "evil.example:7878"})
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("rebinding host: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/offer", "", map[string]string{"Host": "[::1]:7878"}); rec.Code != http.StatusOK {
+		t.Errorf("ipv6 loopback: %d", rec.Code)
+	}
+}
+
+func TestRejectsCrossOriginWrites(t *testing.T) {
+	h := newTestServer(t)
+	rec := do(h, "DELETE", "/api/machines/100", "", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"})
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site delete: %d", rec.Code)
+	}
+}
+
+func TestServesSPA(t *testing.T) {
+	h := newTestServer(t)
+	rec := do(h, "GET", "/machines/100", "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<title>Lodger</title>") {
+		t.Errorf("deep link: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(h, "GET", "/assets/app-abc.js", "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("asset: %d %v", rec.Code, rec.Header())
+	}
+	if rec := do(h, "GET", "/api/nope", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown api: %d", rec.Code)
+	}
+}
