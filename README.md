@@ -2,7 +2,7 @@
 
 Lodger is a small web UI for people who rent a slice of someone else's cloud. Your provider gives you a group, a quota and API credentials; Lodger runs on your own machine with those credentials and lets you create a machine, follow it while it boots and copy the SSH command to reach it. You don't need to know what a template, a context or an address range is, and your provider doesn't have to install anything.
 
-The first engine is OpenNebula. Incus and Proxmox are planned.
+Engines: OpenNebula and Incus. Proxmox is planned.
 
 ## Status
 
@@ -38,6 +38,34 @@ On start Lodger logs the OpenNebula version it connected to.
 
 Lodger acts with your cloud credentials and can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
 
+## Use it with Incus
+
+Lodger talks to Incus as a client restricted to one project, the way a provider gives a tenant access. You need a client certificate that the provider trusted for your project, and the server's certificate so Lodger knows it talks to the right server.
+
+```sh
+./lodger -engine incus -endpoint https://incus.example.net:8443 -project acme \
+  -cert ~/.config/lodger/incus.crt -key ~/.config/lodger/incus.key \
+  -server-cert ~/.config/lodger/incus-server.crt
+```
+
+| Flag | |
+|---|---|
+| `-engine incus` | Use the Incus engine (the default is `opennebula`) |
+| `-endpoint` | The Incus API, usually `https://<host>:8443` |
+| `-project` | Your project |
+| `-cert`, `-key` | Your client certificate and key (PEM) |
+| `-server-cert` | The server's certificate (PEM) |
+
+What Lodger does on Incus:
+
+- **Containers and VMs**, decided by the image. Only images with cloud-init (cloud variants, and official Ubuntu images) can receive your SSH key; other images are shown struck through.
+- **Your key and an SSH server go in through cloud-init**, which also installs `openssh-server`. A machine counts as running only when `cloud-init status --wait` says it's done, so the SSH command works the first time. An Incus VM restarts once during its first boot; Lodger keeps showing it as booting.
+- **Quota** comes from the project's `limits.cpu`, `limits.memory` and `limits.instances`; Lodger sets `limits.cpu` and `limits.memory` on every machine it creates, which projects with limits require.
+- **Networks** are the managed networks your project can use. A restricted client can't read a network's config, so Lodger reads its subnet from the network's state. Incus leaves addressing to DHCP, so the number of free addresses is unknown.
+- **Deleting** stops a running machine gracefully (up to 60 seconds) and then deletes it.
+
+For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a recent systemd (Debian 13, for instance) can hang on `systemd-networkd` because of AppArmor's restriction on unprivileged user namespaces; they never get an IPv4 address. Setting `security.nesting=true` (in a restricted project together with `restricted.containers.nesting=allow`) fixes that. Lodger shows such a machine as booting, not running.
+
 ## What Lodger does for you on OpenNebula
 
 - **Machines get an address.** If the first free address range on a network is MAC-only, OpenNebula hands out a MAC without an IP. OpenNebula 6.10 ignores `AR_ID` on a NIC, so Lodger picks the first free IP of the first IP range itself and sets it on the NIC. Networks that can't give an address at all are greyed out.
@@ -56,6 +84,10 @@ Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 2
 - [x] `user.info` with id `-1` returns the current user, and a normal user may read their own group (for group quota)
 - [x] the network pool includes address ranges, without `USED_LEASES` per range
 - [ ] quota values `-1` and `-2` mean default and unlimited (the lab group has a plain quota; not yet tested with defaults)
+
+## Verified on Incus
+
+Checked on 2026-11-29 against Incus 6.0.5 (Ubuntu's package) with a client certificate restricted to one project with limits: images, networks and quota as a restricted client, creating a Debian 13 cloud container and an Ubuntu 24.04 cloud VM, ssh into both with the chosen key, and deleting them.
 
 ## Development
 
