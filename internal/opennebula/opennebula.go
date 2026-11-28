@@ -202,3 +202,7 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 func isNotFound(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "not found")
 }
+
+func (e *Engine) Version(ctx context.Context) (string, error) {
+	return e.ctrl.SystemVersionContext(ctx)
+}
