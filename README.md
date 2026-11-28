@@ -6,7 +6,7 @@ The first engine is OpenNebula. Incus and Proxmox are planned.
 
 ## Status
 
-Early. The whole flow works against the built-in demo engine. The OpenNebula adapter has unit tests on XML fixtures but has **not yet run against a real OpenNebula**, and 6.10 in particular is unverified (see [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610)).
+Early. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
 
 ## Try it
 
@@ -40,21 +40,22 @@ Lodger acts with your cloud credentials and can delete any machine your account 
 
 ## What Lodger does for you on OpenNebula
 
-- **Machines get an address.** If the first free address range on a network is MAC-only, OpenNebula hands out a MAC without an IP. Lodger pins the NIC to the first range that has IPs, and greys out networks that can't give an address at all.
+- **Machines get an address.** If the first free address range on a network is MAC-only, OpenNebula hands out a MAC without an IP. OpenNebula 6.10 ignores `AR_ID` on a NIC, so Lodger picks the first free IP of the first IP range itself and sets it on the NIC. Networks that can't give an address at all are greyed out.
 - **The template's context survives.** Passing your own `CONTEXT` when instantiating replaces the template's whole context. Lodger merges instead: it keeps the template's keys, drops `ETHx_*` of the NIC it replaces, and sets `NETWORK=YES`, your chosen key and `SET_HOSTNAME`.
 - **Escaping is safe.** The extra template goes over the API as XML, because the string form in the Go client escapes values with both quotes and newlines wrongly.
 - **Quota is the tightest of user and group**, with `-1` resolved to the default quota and `-2` as unlimited. Sizes that don't fit are shown, struck through, with the reason.
 
 ## Verifying on OpenNebula 6.10
 
-Test against a miniONE pinned to 6.10, not the latest 7.x, before counting on 6.10 tenants. Check as a normal user in a group with quotas, not as `oneadmin`:
+Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 24.04 VM) as a normal user in a group with a quota, not as `oneadmin`. Providers often run a later 6.10 patch release, which was not tested.
 
-- [ ] `template.instantiate` accepts the extra template as XML
-- [ ] a non-admin user may set `AR_ID` on a NIC
-- [ ] `vmpool.infoextended` returns NIC addresses and the history record
-- [ ] `user.info` with id `-1` returns the current user, and a normal user may read their own group (for group quota)
-- [ ] quota values `-1` and `-2` mean default and unlimited, as assumed
-- [ ] the client from OpenNebula 7.4.1 talks to a 6.10 server for all calls above
+- [x] the client from OpenNebula 7.4.1 talks to a 6.10 server over XML-RPC
+- [x] `template.instantiate` accepts the extra template as XML
+- [ ] ~~a non-admin user may set `AR_ID` on a NIC~~: accepted but ignored, also for `oneadmin`; Lodger sets `IP` instead, which works for a normal user
+- [x] `vmpool.infoextended` returns NIC addresses and the history record
+- [x] `user.info` with id `-1` returns the current user, and a normal user may read their own group (for group quota)
+- [x] the network pool includes address ranges, without `USED_LEASES` per range
+- [ ] quota values `-1` and `-2` mean default and unlimited (the lab group has a plain quota; not yet tested with defaults)
 
 ## Development
 

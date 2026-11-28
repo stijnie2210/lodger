@@ -145,7 +145,7 @@ func TestExtraTemplate(t *testing.T) {
 
 	size, _ := cloud.SizeByID("m")
 	key := `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIChosen me "quoted" <laptop>`
-	out := extraTemplate(&base.Template, size, "12", "1", key)
+	out := extraTemplate(&base.Template, size, "12", "10.42.7.5", key)
 
 	var parsed dyn.Template
 	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
@@ -159,8 +159,8 @@ func TestExtraTemplate(t *testing.T) {
 	if nics := parsed.GetVectors("NIC"); len(nics) != 1 {
 		t.Fatalf("want exactly one NIC, got %d", len(nics))
 	}
-	if got, _ := parsed.GetStrFromVec("NIC", "AR_ID"); got != "1" {
-		t.Errorf("AR_ID = %q", got)
+	if got, _ := parsed.GetStrFromVec("NIC", "IP"); got != "10.42.7.5" {
+		t.Errorf("IP = %q", got)
 	}
 
 	ctx, err := parsed.GetVector("CONTEXT")

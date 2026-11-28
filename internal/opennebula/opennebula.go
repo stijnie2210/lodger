@@ -181,7 +181,18 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 	}
 	size, _ := cloud.SizeByID(spec.SizeID)
 	key, _ := cloud.KeyByID(s.offer, spec.KeyID)
-	extra := extraTemplate(&base.Template, size, spec.NetworkID, s.plans[spec.NetworkID].arID, key.Public)
+	ip := ""
+	if ar := s.plans[spec.NetworkID].arID; ar != "" {
+		netID, _ := strconv.Atoi(spec.NetworkID)
+		full, err := e.ctrl.VirtualNetwork(netID).InfoContext(ctx, false)
+		if err != nil {
+			return cloud.Machine{}, fmt.Errorf("reading network %s: %w", spec.NetworkID, err)
+		}
+		if ip, err = freeIP(*full, ar); err != nil {
+			return cloud.Machine{}, err
+		}
+	}
+	extra := extraTemplate(&base.Template, size, spec.NetworkID, ip, key.Public)
 	id, err := e.ctrl.Template(tplID).InstantiateContext(ctx, spec.Name, false, extra, false)
 	if err != nil {
 		return cloud.Machine{}, fmt.Errorf("creating machine: %w", err)

@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -296,10 +297,35 @@ type element struct {
 	children []element
 }
 
-func extraTemplate(base *vm.Template, size cloud.Size, networkID, arID, sshKey string) string {
+func freeIP(v vn.VirtualNetwork, arID string) (string, error) {
+	for _, ar := range v.ARs {
+		if ar.ID != arID {
+			continue
+		}
+		start, err := netip.ParseAddr(ar.IP)
+		if err != nil || !start.Is4() {
+			return "", fmt.Errorf("address range %s of network %s has no IPv4 start address", arID, v.Name)
+		}
+		used := map[string]bool{}
+		for _, l := range ar.Leases {
+			used[l.IP] = true
+		}
+		addr := start
+		for range ar.Size {
+			if !used[addr.String()] {
+				return addr.String(), nil
+			}
+			addr = addr.Next()
+		}
+		return "", fmt.Errorf("no free address left in range %s of network %s", arID, v.Name)
+	}
+	return "", fmt.Errorf("network %s has no address range %s", v.Name, arID)
+}
+
+func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey string) string {
 	nic := element{key: "NIC", children: []element{{key: "NETWORK_ID", value: networkID}}}
-	if arID != "" {
-		nic.children = append(nic.children, element{key: "AR_ID", value: arID})
+	if ip != "" {
+		nic.children = append(nic.children, element{key: "IP", value: ip})
 	}
 	ctx := element{key: "CONTEXT"}
 	hasHostname := false
