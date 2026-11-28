@@ -34,16 +34,16 @@ func TestImages(t *testing.T) {
 	for _, i := range imgs {
 		byName[i.Name] = i
 	}
-	vm := byName["Ubuntu noble amd64 (20261128_07:42) cloud"]
-	if !vm.Usable || vm.Kind != cloud.KindVM || vm.User != "ubuntu" || vm.Description != "ubuntu/24.04/cloud/vm" {
+	vm := byName["ubuntu/24.04/cloud/vm"]
+	if !vm.Usable || vm.Kind != cloud.KindVM || vm.User != "ubuntu" || vm.Description != "Ubuntu noble amd64 (20261128_07:42) cloud" {
 		t.Errorf("cloud vm: %+v", vm)
 	}
-	ct := byName["Debian trixie amd64 (20261128_05:24) cloud"]
+	ct := byName["debian/13/cloud"]
 	if !ct.Usable || ct.Kind != cloud.KindContainer || ct.User != "debian" {
 		t.Errorf("cloud container: %+v", ct)
 	}
 	plain := byName["Ubuntu noble amd64 (20261118_07:42)"]
-	if plain.Usable || !strings.Contains(plain.Problem, "cloud-init") {
+	if plain.Usable || !strings.Contains(plain.Problem, "cloud-init") || plain.Description != "" {
 		t.Errorf("default variant must be unusable: %+v", plain)
 	}
 	if !imgs[0].Usable || imgs[len(imgs)-1].Usable {

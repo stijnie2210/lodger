@@ -54,11 +54,11 @@ func kindOf(t string) cloud.Kind {
 }
 
 func imageName(img api.Image) string {
-	if d := img.Properties["description"]; d != "" {
-		return d
-	}
 	if len(img.Aliases) > 0 {
 		return img.Aliases[0].Name
+	}
+	if d := img.Properties["description"]; d != "" {
+		return d
 	}
 	if len(img.Fingerprint) > 12 {
 		return img.Fingerprint[:12]
@@ -69,14 +69,14 @@ func imageName(img api.Image) string {
 func images(list []api.Image) []cloud.Image {
 	out := make([]cloud.Image, 0, len(list))
 	for _, img := range list {
-		var aliases []string
-		for _, a := range img.Aliases {
-			aliases = append(aliases, a.Name)
+		desc := img.Properties["description"]
+		if desc == imageName(img) {
+			desc = ""
 		}
 		i := cloud.Image{
 			ID:          img.Fingerprint,
 			Name:        imageName(img),
-			Description: strings.Join(aliases, ", "),
+			Description: desc,
 			User:        defaultUser(img.Properties["os"]),
 			Kind:        kindOf(img.Type),
 			Usable:      hasCloudInit(img.Properties),
