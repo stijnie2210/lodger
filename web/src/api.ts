@@ -1,0 +1,41 @@
+import type { Machine, Offer, Spec } from './types'
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly field: string = '',
+  ) {
+    super(message)
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError('Lodger itself is not answering. Is the lodger command still running?', 0)
+  }
+  if (res.status === 202 || res.status === 204) {
+    return undefined as T
+  }
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new ApiError(data.error ?? `Request failed with status ${res.status}.`, res.status, data.field ?? '')
+  }
+  return data as T
+}
+
+export const api = {
+  engine: () => request<{ name: string }>('GET', '/api/engine'),
+  offer: () => request<Offer>('GET', '/api/offer'),
+  machines: () => request<Machine[]>('GET', '/api/machines'),
+  machine: (id: string) => request<Machine>('GET', `/api/machines/${encodeURIComponent(id)}`),
+  create: (spec: Spec) => request<Machine>('POST', '/api/machines', spec),
+  remove: (id: string) => request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}`),
+}

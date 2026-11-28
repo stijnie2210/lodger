@@ -1,0 +1,112 @@
+export type Reach = 'public' | 'private' | 'none'
+
+export type Status =
+  | 'queued'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'failed'
+  | 'unknown'
+  | 'deleted'
+
+export interface Image {
+  id: string
+  name: string
+  description?: string
+  user: string
+  cpu: number
+  memoryMB: number
+}
+
+export interface Size {
+  id: string
+  name: string
+  cpu: number
+  memoryMB: number
+  fits: boolean
+}
+
+export interface Network {
+  id: string
+  name: string
+  reach: Reach
+  freeIPs: number
+  usable: boolean
+  problem?: string
+}
+
+export interface SSHKey {
+  id: string
+  label: string
+  source: string
+  public: string
+}
+
+export interface Limit {
+  used: number
+  max: number
+  unlimited: boolean
+}
+
+export interface Quota {
+  cpu: Limit
+  memoryMB: Limit
+  vms: Limit
+}
+
+export interface Offer {
+  images: Image[]
+  sizes: Size[]
+  networks: Network[]
+  keys: SSHKey[] | null
+  quota: Quota
+}
+
+export interface Address {
+  ip: string
+  version: number
+  reach: Reach
+  network: string
+}
+
+export interface Access {
+  ready: boolean
+  command?: string
+  reach: Reach
+  hint: string
+}
+
+export interface Stage {
+  label: string
+  at?: string
+}
+
+export interface Progress {
+  stages: Stage[]
+  current: number
+  failed: boolean
+}
+
+export interface Machine {
+  id: string
+  name: string
+  status: Status
+  engineInfo: string
+  cpu: number
+  memoryMB: number
+  image: string
+  user: string
+  addresses: Address[] | null
+  created: string
+  access: Access
+  progress: Progress
+}
+
+export interface Spec {
+  name: string
+  imageId: string
+  sizeId: string
+  networkId: string
+  keyId: string
+}

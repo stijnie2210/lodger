@@ -1,0 +1,197 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { AlertTriangle, Plus, RefreshCw } from 'lucide-vue-next'
+import { api, ApiError } from '../api'
+import { ago, memory, reachText, settled, size } from '../format'
+import { refreshOffer, shared } from '../state'
+import type { Address, Machine } from '../types'
+import RouteLine from '../components/RouteLine.vue'
+import StatusLine from '../components/StatusLine.vue'
+import { useNow } from '../useNow'
+import { usePoll } from '../usePoll'
+
+const router = useRouter()
+const machines = ref<Machine[] | null>(null)
+const error = ref('')
+const now = useNow()
+
+const poll = usePoll(async () => {
+  try {
+    const list = await api.machines()
+    const wasBusy = machines.value?.some((m) => !settled(m.status)) ?? false
+    machines.value = list.filter((m) => m.status !== 'deleted')
+    error.value = ''
+    const busy = machines.value.some((m) => !settled(m.status))
+    if (wasBusy && !busy) refreshOffer()
+    return busy ? 2000 : 15000
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : String(e)
+    return 10000
+  }
+})
+
+const count = computed(() => {
+  const n = machines.value?.length ?? 0
+  return n === 1 ? '1 machine' : `${n} machines`
+})
+
+const room = computed(() => {
+  const q = shared.offer?.quota
+  if (!q) return ''
+  if (q.cpu.unlimited && q.memoryMB.unlimited) return 'Your quota has no CPU or memory limit.'
+  const cpu = q.cpu.unlimited ? 'unlimited CPU' : `${q.cpu.max - q.cpu.used} CPU`
+  const mem = q.memoryMB.unlimited ? 'unlimited memory' : memory(q.memoryMB.max - q.memoryMB.used)
+  return `Your quota leaves room for ${cpu} and ${mem}.`
+})
+
+function primary(m: Machine): Address | undefined {
+  const list = m.addresses ?? []
+  return list.find((a) => a.reach === 'public' && a.version === 4) ?? list.find((a) => a.version === 4) ?? list[0]
+}
+
+function open(m: Machine, event: MouseEvent) {
+  const target = event.target as HTMLElement
+  if (target.closest('a, button') || window.getSelection()?.toString()) return
+  router.push({ name: 'machine', params: { id: m.id } })
+}
+
+</script>
+
+<template>
+  <div class="page">
+    <div class="head">
+      <h1 class="title">Machines</h1>
+      <p v-if="machines?.length" class="muted count">{{ count }}</p>
+    </div>
+
+    <div v-if="error" class="notice" role="alert">
+      <AlertTriangle :size="20" aria-hidden="true" />
+      <div class="notice-body">
+        <p><strong>Lodger can't load your machines.</strong> {{ error }}</p>
+        <p class="muted">It tries again every 10 seconds.</p>
+      </div>
+      <button class="button quiet retry" type="button" @click="poll.now()">
+        <RefreshCw :size="18" aria-hidden="true" />Try again
+      </button>
+    </div>
+
+    <p v-if="machines === null && !error" class="loading muted" role="status">Loading your machines…</p>
+
+    <section v-else-if="machines && machines.length === 0" class="empty" aria-labelledby="empty-title">
+      <h2 id="empty-title" class="section-title">No machines yet</h2>
+      <p class="muted">{{ room }} Pick an image, a size and a network, and Lodger hands you the SSH command.</p>
+      <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
+    </section>
+
+    <template v-else-if="machines">
+      <div class="columns" aria-hidden="true">
+        <span>Machine</span><span>Progress</span><span>Address</span><span>Size</span><span>Created</span>
+      </div>
+      <ul class="machines">
+        <li v-for="m in machines" :key="m.id" class="row" :class="m.status" @click="open(m, $event)">
+          <div class="who">
+            <RouterLink :to="{ name: 'machine', params: { id: m.id } }" class="name">{{ m.name }}</RouterLink>
+            <p class="muted small">{{ m.image || 'Unknown image' }}</p>
+          </div>
+          <div class="progress">
+            <RouteLine :progress="m.progress" :status="m.status" />
+            <StatusLine :machine="m" :now="now" />
+          </div>
+          <div class="where">
+            <template v-if="primary(m)">
+              <p class="mono addr"><span class="visually-hidden">Address </span>{{ primary(m)!.ip }}</p>
+              <p class="muted small">{{ reachText(primary(m)!.reach) }}</p>
+            </template>
+            <p v-else class="muted small">No address yet</p>
+          </div>
+          <p class="size"><span class="visually-hidden">Size </span>{{ size(m.cpu, m.memoryMB) }}</p>
+          <p class="when muted small"><span class="visually-hidden">Created </span>{{ ago(m.created, now) }}</p>
+        </li>
+      </ul>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.head { display: flex; align-items: baseline; gap: 20px; margin-bottom: 32px; }
+.count { font-size: 18px; }
+
+.notice { margin-bottom: 24px; align-items: center; }
+.notice-body { flex: 1; }
+.retry { flex: none; }
+
+.loading { padding: 24px 0; }
+
+.empty {
+  background: var(--label);
+  padding: 40px;
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  max-width: 720px;
+}
+
+.columns, .row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.1fr) minmax(260px, 2fr) minmax(170px, 1.2fr) minmax(110px, 0.8fr) minmax(100px, 0.7fr);
+  column-gap: 28px;
+}
+.columns {
+  padding: 0 28px 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+
+.row {
+  align-items: center;
+  padding: 22px 28px;
+  background: var(--label);
+  cursor: pointer;
+  transition: background-color 160ms ease-out;
+}
+.row:hover { background: #F7F9FA; }
+
+.name {
+  font-size: 24px;
+  font-weight: 700;
+  font-stretch: var(--narrow);
+  line-height: 1.15;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.name:hover { text-decoration: underline; }
+.small { font-size: 14px; margin-top: 2px; }
+
+.progress { display: grid; gap: 10px; max-width: 420px; }
+
+.addr { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+
+@media (max-width: 1080px) {
+  .columns { display: none; }
+  .row {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas: 'who where' 'progress progress' 'size when';
+    row-gap: 18px;
+  }
+  .who { grid-area: who; }
+  .where { grid-area: where; }
+  .progress { grid-area: progress; max-width: none; }
+  .size { grid-area: size; }
+  .when { grid-area: when; }
+}
+
+@media (max-width: 560px) {
+  .row {
+    padding: 18px 16px;
+    grid-template-columns: 1fr;
+    grid-template-areas: 'who' 'progress' 'where' 'size' 'when';
+    row-gap: 12px;
+  }
+  .page { padding-top: 28px; }
+  .notice { flex-wrap: wrap; }
+  .empty { padding: 24px 16px; }
+}
+</style>
