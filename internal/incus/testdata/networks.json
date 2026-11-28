@@ -1,0 +1,5 @@
+[
+  {"name": "incusbr0", "type": "bridge", "managed": true, "status": "Created", "config": {"ipv4.address": "10.190.0.1/24", "ipv4.nat": "true", "ipv6.address": "none"}, "description": "", "used_by": [], "locations": ["none"]},
+  {"name": "docker0", "type": "bridge", "managed": false, "status": "", "config": {}, "description": "", "used_by": [], "locations": null},
+  {"name": "isolated", "type": "bridge", "managed": true, "status": "Created", "config": {"ipv4.address": "none", "ipv6.address": "none"}, "description": "", "used_by": [], "locations": ["none"]}
+]

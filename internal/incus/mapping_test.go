@@ -1,0 +1,196 @@
+package incus
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lxc/incus/v6/shared/api"
+
+	"github.com/stijnie2210/lodger/internal/cloud"
+)
+
+func load(t *testing.T, name string, v any) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+}
+
+func TestImages(t *testing.T) {
+	var list []api.Image
+	load(t, "images.json", &list)
+	imgs := images(list)
+	if len(imgs) != 3 {
+		t.Fatalf("%+v", imgs)
+	}
+	byName := map[string]cloud.Image{}
+	for _, i := range imgs {
+		byName[i.Name] = i
+	}
+	vm := byName["Ubuntu noble amd64 (20261128_07:42) cloud"]
+	if !vm.Usable || vm.Kind != cloud.KindVM || vm.User != "ubuntu" || vm.Description != "ubuntu/24.04/cloud/vm" {
+		t.Errorf("cloud vm: %+v", vm)
+	}
+	ct := byName["Debian trixie amd64 (20261128_05:24) cloud"]
+	if !ct.Usable || ct.Kind != cloud.KindContainer || ct.User != "debian" {
+		t.Errorf("cloud container: %+v", ct)
+	}
+	plain := byName["Ubuntu noble amd64 (20261118_07:42)"]
+	if plain.Usable || !strings.Contains(plain.Problem, "cloud-init") {
+		t.Errorf("default variant must be unusable: %+v", plain)
+	}
+	if !imgs[0].Usable || imgs[len(imgs)-1].Usable {
+		t.Errorf("usable images first: %+v", imgs)
+	}
+}
+
+func TestNetworks(t *testing.T) {
+	var list []api.Network
+	load(t, "networks.json", &list)
+	nets := networks(list)
+	if len(nets) != 2 {
+		t.Fatalf("unmanaged networks must be skipped: %+v", nets)
+	}
+	if nets[0].Name != "incusbr0" || nets[0].Reach != cloud.ReachPrivate || !nets[0].Usable || nets[0].FreeIPs != cloud.UnknownFreeIPs {
+		t.Errorf("incusbr0: %+v", nets[0])
+	}
+	if nets[1].Name != "isolated" || nets[1].Usable || nets[1].Problem == "" {
+		t.Errorf("isolated: %+v", nets[1])
+	}
+}
+
+func TestQuota(t *testing.T) {
+	var state api.ProjectState
+	load(t, "project_state.json", &state)
+	q := quota(&state)
+	if q.CPU.Unlimited || q.CPU.Max != 8 || q.CPU.Used != 2 {
+		t.Errorf("cpu: %+v", q.CPU)
+	}
+	if q.MemoryMB.Unlimited || q.MemoryMB.Max != 16384 || q.MemoryMB.Used != 4096 {
+		t.Errorf("memory: %+v", q.MemoryMB)
+	}
+	if q.VMs.Unlimited || q.VMs.Max != 6 || q.VMs.Used != 1 {
+		t.Errorf("instances: %+v", q.VMs)
+	}
+	if u := quota(&api.ProjectState{Resources: map[string]api.ProjectStateResource{"cpu": {Limit: -1, Usage: 3}}}); !u.CPU.Unlimited || u.CPU.Used != 3 || !u.MemoryMB.Unlimited {
+		t.Errorf("unlimited: %+v", u)
+	}
+}
+
+func TestMachineRunning(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	m := machine(inst, "acme", nil)
+	if m.Status != cloud.StatusRunning || m.Progress.Current != cloud.StageRunning || m.Progress.Failed {
+		t.Fatalf("%s %+v", m.Status, m.Progress)
+	}
+	if m.CPU != 2 || m.MemoryMB != 4096 || m.User != "ubuntu" || m.Image != "Ubuntu noble amd64 (20261128_07:42) cloud" || m.Owner != "acme" || !m.Mine {
+		t.Errorf("%+v", m)
+	}
+	if len(m.Addresses) != 2 || m.Addresses[0].IP != "10.190.0.140" || m.Addresses[0].Network != "incusbr0" {
+		t.Errorf("addresses: %+v", m.Addresses)
+	}
+	if m.Access.Command != "ssh ubuntu@10.190.0.140" || !m.Access.Ready || m.Access.Reach != cloud.ReachPrivate {
+		t.Errorf("access: %+v", m.Access)
+	}
+	if m.Progress.Stages[cloud.StageBooting].At == nil {
+		t.Error("booting stamp from started_at")
+	}
+}
+
+func TestMachineStates(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+
+	booting := inst
+	booting.State = &api.InstanceState{Status: "Running", StartedAt: time.Now(), Network: map[string]api.InstanceStateNetwork{
+		"eth0": {Addresses: []api.InstanceStateNetworkAddress{{Family: "inet6", Address: "fe80::1", Scope: "link"}}},
+	}}
+	if m := machine(booting, "acme", nil); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
+		t.Errorf("no global address yet: %s %d", m.Status, m.Progress.Current)
+	}
+
+	creating := inst
+	creating.Status = "Stopped"
+	creating.State = nil
+	if m := machine(creating, "acme", &pendingState{since: time.Now(), creating: true}); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StagePreparing {
+		t.Errorf("creating: %s %d", m.Status, m.Progress.Current)
+	}
+	if m := machine(creating, "acme", nil); m.Status != cloud.StatusStopped {
+		t.Errorf("stopped: %s", m.Status)
+	}
+	if m := machine(creating, "acme", &pendingState{since: time.Now(), err: "Failed creating instance from image"}); m.Status != cloud.StatusFailed || !m.Progress.Failed {
+		t.Errorf("failed create: %s %+v", m.Status, m.Progress)
+	}
+	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}); m.Status != cloud.StatusStopping {
+		t.Errorf("deleting: %s", m.Status)
+	}
+	p := pendingMachine("api-3", "acme", &pendingState{since: time.Now(), creating: true})
+	if p.Name != "api-3" || p.Status != cloud.StatusStarting || len(p.Addresses) != 0 {
+		t.Errorf("pending: %+v", p)
+	}
+}
+
+func TestParseMemory(t *testing.T) {
+	cases := map[string]int{"4096MiB": 4096, "2GiB": 2048, "1.5GiB": 1536, "2GB": 1907, "1073741824": 1024, "": 0, "lots": 0}
+	for in, want := range cases {
+		if got := parseMemoryMB(in); got != want {
+			t.Errorf("parseMemoryMB(%q) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestCloudInit(t *testing.T) {
+	key := `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKey me "quoted" #not-a-comment`
+	out, err := cloudInit("ubuntu", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "#cloud-config\n") {
+		t.Fatalf("missing header: %q", out)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(out, "#cloud-config\n")), &doc); err != nil {
+		t.Fatalf("body must be JSON (valid YAML): %v", err)
+	}
+	keys := doc["ssh_authorized_keys"].([]any)
+	if len(keys) != 1 || keys[0] != key {
+		t.Errorf("key: %v", keys)
+	}
+	if doc["users"] == nil || doc["disable_root"] != nil {
+		t.Errorf("default user expected: %v", doc)
+	}
+	root, _ := cloudInit("root", key)
+	if !strings.Contains(root, `"disable_root":false`) {
+		t.Errorf("root login needs disable_root false: %s", root)
+	}
+}
+
+func TestInstancesPost(t *testing.T) {
+	img := cloud.Image{ID: "a1b2c3", User: "ubuntu", Kind: cloud.KindVM, Usable: true}
+	size, _ := cloud.SizeByID("m")
+	req, err := instancesPost(cloud.Spec{Name: "web-2", NetworkID: "incusbr0"}, img, typeVM, size, "ssh-ed25519 AAAA me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Name != "web-2" || req.Type != api.InstanceTypeVM || !req.Start || req.Source.Fingerprint != "a1b2c3" || req.Source.Type != "image" {
+		t.Errorf("%+v", req)
+	}
+	if req.Config["limits.cpu"] != "2" || req.Config["limits.memory"] != "4096MiB" || req.Config[loginKey] != "ubuntu" || !strings.HasPrefix(req.Config[userDataKey], "#cloud-config") {
+		t.Errorf("config: %+v", req.Config)
+	}
+	if req.Devices["eth0"]["network"] != "incusbr0" || req.Devices["eth0"]["type"] != "nic" {
+		t.Errorf("devices: %+v", req.Devices)
+	}
+	ct, _ := instancesPost(cloud.Spec{Name: "c"}, img, "container", size, "k")
+	if ct.Type != api.InstanceTypeContainer {
+		t.Errorf("container type: %s", ct.Type)
+	}
+}

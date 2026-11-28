@@ -1,0 +1,12 @@
+{
+  "resources": {
+    "containers": {"Limit": -1, "Usage": 0},
+    "cpu": {"Limit": 8, "Usage": 2},
+    "disk": {"Limit": -1, "Usage": 0},
+    "instances": {"Limit": 6, "Usage": 1},
+    "memory": {"Limit": 17179869184, "Usage": 4294967296},
+    "networks": {"Limit": -1, "Usage": 0},
+    "processes": {"Limit": -1, "Usage": 0},
+    "virtual-machines": {"Limit": -1, "Usage": 1}
+  }
+}

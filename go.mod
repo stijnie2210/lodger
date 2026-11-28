@@ -2,15 +2,20 @@ module github.com/stijnie2210/lodger
 
 go 1.27.3
 
-require github.com/OpenNebula/one/src/oca/go/src/goca v0.0.0-20260911155801-108d8922c207
+require (
+	github.com/OpenNebula/one/src/oca/go/src/goca v0.0.0-20260911155801-108d8922c207
+	github.com/lxc/incus/v6 v6.23.0
+)
 
 require (
 	github.com/hashicorp/go-cleanhttp v0.5.1 // indirect
 	github.com/kolo/xmlrpc v0.0.0-20190717152603-07c4ee3fd181 // indirect
-	golang.org/x/net v0.46.1-0.20251013234738-63d1a5100f82 // indirect
-	golang.org/x/sys v0.37.0 // indirect
-	golang.org/x/text v0.30.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20251022142026-3a174f9686a8 // indirect
-	google.golang.org/grpc v1.77.0 // indirect
-	google.golang.org/protobuf v1.36.10 // indirect
+	github.com/kr/pretty v0.3.1 // indirect
+	github.com/rogpeppe/go-internal v1.14.1 // indirect
+	golang.org/x/net v0.52.0 // indirect
+	golang.org/x/sys v0.42.0 // indirect
+	golang.org/x/text v0.35.0 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260319201613-d00831a3d3e7 // indirect
+	google.golang.org/grpc v1.79.3 // indirect
+	google.golang.org/protobuf v1.36.11 // indirect
 )
