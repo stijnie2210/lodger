@@ -37,12 +37,8 @@ type Engine struct {
 
 	mu      sync.Mutex
 	pending map[string]*pendingState
-	inits   map[string]initCheck
-}
-
-type initCheck struct {
-	state string
-	at    time.Time
+	inits   map[string]string
+	waiting map[string]bool
 }
 
 var ErrMissingConfig = errors.New("incus needs -endpoint, -project, -cert, -key and -server-cert")
@@ -97,7 +93,8 @@ func New(cfg Config) (*Engine, error) {
 		log:     logger,
 		version: info.Environment.ServerVersion,
 		pending: map[string]*pendingState{},
-		inits:   map[string]initCheck{},
+		inits:   map[string]string{},
+		waiting: map[string]bool{},
 	}, nil
 }
 
@@ -182,42 +179,73 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 }
 
 func (e *Engine) cloudInit(ctx context.Context, inst api.Instance) string {
-	if inst.Status != "Running" || inst.Config[loginKey] == "" {
+	if inst.Config[loginKey] == "" {
 		return initUnknown
 	}
 	e.mu.Lock()
-	c, ok := e.inits[inst.Name]
-	e.mu.Unlock()
-	if ok && (c.state == initDone || c.state == initError || time.Since(c.at) < 4*time.Second) {
-		return c.state
+	defer e.mu.Unlock()
+	if state, ok := e.inits[inst.Name]; ok {
+		return state
 	}
-	state := e.execCloudInitStatus(ctx, inst.Name)
-	e.mu.Lock()
-	e.inits[inst.Name] = initCheck{state: state, at: time.Now()}
-	e.mu.Unlock()
-	return state
+	if e.waiting[inst.Name] {
+		return initRunning
+	}
+	if inst.Status != "Running" {
+		return initUnknown
+	}
+	e.waiting[inst.Name] = true
+	go e.waitForCloudInit(inst.Name)
+	return initRunning
 }
 
-func (e *Engine) execCloudInitStatus(ctx context.Context, name string) string {
+const cloudInitDeadline = 20 * time.Minute
+
+func (e *Engine) waitForCloudInit(name string) {
+	defer func() {
+		e.mu.Lock()
+		delete(e.waiting, name)
+		e.mu.Unlock()
+	}()
+	deadline := time.Now().Add(cloudInitDeadline)
+	for time.Now().Before(deadline) {
+		out, code, err := e.exec(name, []string{"cloud-init", "status", "--wait"}, time.Until(deadline))
+		if err == nil {
+			if state, final := waitResult(out, code); final {
+				e.mu.Lock()
+				e.inits[name] = state
+				e.mu.Unlock()
+				return
+			}
+		} else if api.StatusErrorCheck(err, http.StatusNotFound) {
+			return
+		}
+		time.Sleep(3 * time.Second)
+	}
+	e.log.Warn("cloud-init did not finish in time", "name", name, "after", cloudInitDeadline)
+}
+
+func (e *Engine) exec(name string, cmd []string, timeout time.Duration) (string, int, error) {
 	var out bytes.Buffer
 	done := make(chan bool)
-	op, err := e.client.ExecInstance(name, api.InstanceExecPost{
-		Command:   []string{"cloud-init", "status"},
-		WaitForWS: true,
-	}, &incus.InstanceExecArgs{Stdout: &out, Stderr: &out, DataDone: done})
+	op, err := e.client.ExecInstance(name, api.InstanceExecPost{Command: cmd, WaitForWS: true},
+		&incus.InstanceExecArgs{Stdout: &out, Stderr: &out, DataDone: done})
 	if err != nil {
-		return initRunning
+		return "", -1, err
 	}
-	wctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := op.WaitContext(wctx); err != nil {
-		return initRunning
+	if err := op.WaitContext(ctx); err != nil {
+		return "", -1, err
 	}
 	select {
 	case <-done:
-	case <-wctx.Done():
+	case <-ctx.Done():
 	}
-	return parseCloudInitStatus(out.String())
+	code := -1
+	if v, ok := op.Get().Metadata["return"].(float64); ok {
+		code = int(v)
+	}
+	return out.String(), code, nil
 }
 
 func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {

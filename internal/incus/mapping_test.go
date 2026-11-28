@@ -243,3 +243,39 @@ func TestParseCloudInitStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitResult(t *testing.T) {
+	cases := []struct {
+		out   string
+		code  int
+		state string
+		final bool
+	}{
+		{"......\nstatus: done\n", 0, initDone, true},
+		{"...status: done\n", 0, initDone, true},
+		{"\nstatus: done\n", 2, initDone, true},
+		{"\nstatus: error\n", 1, initError, true},
+		{"status: disabled\n", 0, initRunning, false},
+		{"", -1, initRunning, false},
+		{"sh: cloud-init: not found", 127, initRunning, false},
+	}
+	for _, c := range cases {
+		state, final := waitResult(c.out, c.code)
+		if state != c.state || final != c.final {
+			t.Errorf("waitResult(%q, %d) = %q %v, want %q %v", c.out, c.code, state, final, c.state, c.final)
+		}
+	}
+}
+
+func TestFirstBootRestartStaysBooting(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	inst.Status = "Stopped"
+	inst.State = nil
+	if m := machine(inst, "acme", nil, initRunning); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
+		t.Errorf("restart during first boot: %s %d", m.Status, m.Progress.Current)
+	}
+	if m := machine(inst, "acme", nil, initDone); m.Status != cloud.StatusStopped {
+		t.Errorf("stopped after boot finished: %s", m.Status)
+	}
+}

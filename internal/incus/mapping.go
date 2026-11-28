@@ -227,6 +227,9 @@ const (
 
 func parseCloudInitStatus(out string) string {
 	for _, line := range strings.Split(out, "\n") {
+		if i := strings.Index(line, "status:"); i >= 0 && !strings.Contains(line[:i], "_") {
+			line = line[i:]
+		}
 		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
 		if !ok || strings.TrimSpace(k) != "status" {
 			continue
@@ -297,6 +300,20 @@ func nicNetwork(inst api.Instance) string {
 	return ""
 }
 
+func waitResult(out string, code int) (state string, final bool) {
+	parsed := parseCloudInitStatus(out)
+	switch {
+	case parsed == initRunning:
+		return initRunning, false
+	case code == 0 || code == 2:
+		return initDone, true
+	case code == 1 || parsed == initError:
+		return initError, true
+	default:
+		return initRunning, false
+	}
+}
+
 func machine(inst api.InstanceFull, project string, p *pendingState, initState string) cloud.Machine {
 	m := cloud.Machine{
 		ID:         inst.Name,
@@ -351,6 +368,10 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 		m.Status = cloud.StatusStarting
 		current = cloud.StagePreparing
 		stamps[cloud.StagePreparing] = cloud.Stamp(p.since)
+	case inst.Status == "Stopped" && initState == initRunning:
+		m.Status = cloud.StatusStarting
+		current = cloud.StageBooting
+		stamps[cloud.StagePreparing] = stamps[cloud.StageQueued]
 	case inst.Status == "Stopped" || inst.Status == "Frozen":
 		m.Status = cloud.StatusStopped
 		current = cloud.StageRunning
