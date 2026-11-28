@@ -99,6 +99,8 @@ export interface Machine {
   user: string
   addresses: Address[] | null
   created: string
+  owner: string
+  mine: boolean
   access: Access
   progress: Progress
 }

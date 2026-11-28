@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { AlertTriangle, Check, Copy, Plus, RefreshCw } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
 import { ago, memory, reachText, settled, size, statusLine } from '../format'
@@ -13,6 +13,8 @@ import { usePoll } from '../usePoll'
 import { copyText } from '../clipboard'
 
 const router = useRouter()
+const route = useRoute()
+const showAll = computed(() => route.query.scope === 'all')
 const machines = ref<Machine[] | null>(null)
 const error = ref('')
 const now = useNow()
@@ -45,7 +47,7 @@ async function copyCommand(m: Machine) {
 
 const poll = usePoll(async () => {
   try {
-    const list = await api.machines()
+    const list = await api.machines(showAll.value)
     const wasBusy = machines.value?.some((m) => !settled(m.status)) ?? false
     machines.value = list.filter((m) => m.status !== 'deleted')
     announceChanges(machines.value)
@@ -58,6 +60,17 @@ const poll = usePoll(async () => {
     return 10000
   }
 })
+
+watch(showAll, () => {
+  machines.value = null
+  seen = new Map()
+  poll.now()
+})
+
+function setScope(all: boolean) {
+  if (all === showAll.value) return
+  router.replace({ query: all ? { scope: 'all' } : {} })
+}
 
 const count = computed(() => {
   const n = machines.value?.length ?? 0
@@ -92,6 +105,10 @@ function open(m: Machine, event: MouseEvent) {
     <div class="head">
       <h1 class="title">Machines</h1>
       <p v-if="machines?.length" class="muted count">{{ count }}</p>
+      <div class="scope" role="group" aria-label="Show">
+        <button type="button" :aria-pressed="!showAll" @click="setScope(false)">Mine</button>
+        <button type="button" :aria-pressed="showAll" @click="setScope(true)">All I can see</button>
+      </div>
     </div>
 
     <div v-if="error" class="notice" role="alert">
@@ -107,9 +124,16 @@ function open(m: Machine, event: MouseEvent) {
 
     <p v-if="machines === null && !error" class="loading muted" role="status">Loading your machines…</p>
 
+    <section v-else-if="machines && machines.length === 0 && showAll" class="empty" aria-labelledby="empty-title">
+      <h2 id="empty-title" class="section-title">Nothing to see</h2>
+      <p class="muted">Your account can't see any machines, yours or anyone else's.</p>
+      <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
+    </section>
+
     <section v-else-if="machines && machines.length === 0" class="empty" aria-labelledby="empty-title">
       <h2 id="empty-title" class="section-title">No machines yet</h2>
       <p class="muted">{{ room }} Pick an image, a size and a network, and Lodger hands you the SSH command.</p>
+      <p class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">All I can see</button>.</p>
       <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
 
@@ -122,6 +146,7 @@ function open(m: Machine, event: MouseEvent) {
           <div class="who">
             <RouterLink :to="{ name: 'machine', params: { id: m.id } }" class="name">{{ m.name }}</RouterLink>
             <p class="muted small">{{ m.image || 'Unknown image' }}</p>
+            <p v-if="!m.mine" class="owner small">Owned by {{ m.owner || 'someone else' }}</p>
           </div>
           <div class="progress">
             <RouteLine :progress="m.progress" :status="m.status" />
@@ -155,7 +180,32 @@ function open(m: Machine, event: MouseEvent) {
 </template>
 
 <style scoped>
-.head { display: flex; align-items: baseline; gap: 20px; margin-bottom: 32px; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 20px; margin-bottom: 32px; }
+
+.scope { display: flex; margin-left: auto; align-self: center; border: 2px solid var(--ink); }
+.scope button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  background: var(--label);
+  font-weight: 600;
+  cursor: pointer;
+}
+.scope button + button { border-left: 2px solid var(--ink); }
+.scope button:hover { background: var(--hall); }
+.scope button[aria-pressed='true'] { background: var(--ink); color: #fff; }
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.owner { color: var(--ink-soft); font-weight: 600; }
 .count { font-size: 18px; }
 
 .notice { margin-bottom: 24px; align-items: center; }
@@ -246,6 +296,8 @@ function open(m: Machine, event: MouseEvent) {
     row-gap: 12px;
   }
   .page { padding-top: 28px; }
+  .scope { margin-left: 0; width: 100%; }
+  .scope button { flex: 1; }
   .notice { flex-wrap: wrap; }
   .empty { padding: 24px 16px; }
 }

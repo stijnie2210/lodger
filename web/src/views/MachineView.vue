@@ -189,6 +189,7 @@ async function remove() {
               </dd>
             </div>
             <div><dt>Log in as</dt><dd class="mono">{{ machine.user || 'root' }}</dd></div>
+            <div><dt>Owner</dt><dd>{{ machine.mine ? 'You' : machine.owner || 'Someone else' }}</dd></div>
             <div>
               <dt>Created</dt>
               <dd><time :datetime="machine.created" :title="stampTime(machine.created)">{{ ago(machine.created, now) }}</time></dd>
@@ -212,7 +213,11 @@ async function remove() {
           </button>
         </div>
         <div v-else class="confirm" role="group" aria-labelledby="confirm-text">
-          <p id="confirm-text"><strong>Delete {{ machine.name }}?</strong> Its disk goes with it.</p>
+          <p id="confirm-text">
+            <strong>Delete {{ machine.name }}?</strong>
+            <template v-if="!machine.mine"> It belongs to {{ machine.owner || 'someone else' }}, not to you.</template>
+            Its disk goes with it.
+          </p>
           <div class="confirm-actions">
             <button id="confirm-delete" class="button danger solid" type="button" :disabled="deleting" @click="remove">
               {{ deleting ? 'Deleting…' : `Delete ${machine.name}` }}

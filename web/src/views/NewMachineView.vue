@@ -17,7 +17,7 @@ const busy = ref(false)
 const nameTouched = ref(false)
 
 api
-  .machines()
+  .machines(true)
   .then((list) => {
     if (form.name) return
     const taken = new Set(list.map((m) => m.name))
