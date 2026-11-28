@@ -87,7 +87,7 @@ func TestQuota(t *testing.T) {
 func TestMachineRunning(t *testing.T) {
 	var inst api.InstanceFull
 	load(t, "instance_running.json", &inst)
-	m := machine(inst, "acme", nil)
+	m := machine(inst, "acme", nil, initUnknown)
 	if m.Status != cloud.StatusRunning || m.Progress.Current != cloud.StageRunning || m.Progress.Failed {
 		t.Fatalf("%s %+v", m.Status, m.Progress)
 	}
@@ -113,23 +113,23 @@ func TestMachineStates(t *testing.T) {
 	booting.State = &api.InstanceState{Status: "Running", StartedAt: time.Now(), Network: map[string]api.InstanceStateNetwork{
 		"eth0": {Addresses: []api.InstanceStateNetworkAddress{{Family: "inet6", Address: "fe80::1", Scope: "link"}}},
 	}}
-	if m := machine(booting, "acme", nil); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
+	if m := machine(booting, "acme", nil, initUnknown); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
 		t.Errorf("no global address yet: %s %d", m.Status, m.Progress.Current)
 	}
 
 	creating := inst
 	creating.Status = "Stopped"
 	creating.State = nil
-	if m := machine(creating, "acme", &pendingState{since: time.Now(), creating: true}); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StagePreparing {
+	if m := machine(creating, "acme", &pendingState{since: time.Now(), creating: true}, initUnknown); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StagePreparing {
 		t.Errorf("creating: %s %d", m.Status, m.Progress.Current)
 	}
-	if m := machine(creating, "acme", nil); m.Status != cloud.StatusStopped {
+	if m := machine(creating, "acme", nil, initUnknown); m.Status != cloud.StatusStopped {
 		t.Errorf("stopped: %s", m.Status)
 	}
-	if m := machine(creating, "acme", &pendingState{since: time.Now(), err: "Failed creating instance from image"}); m.Status != cloud.StatusFailed || !m.Progress.Failed {
+	if m := machine(creating, "acme", &pendingState{since: time.Now(), err: "Failed creating instance from image"}, initUnknown); m.Status != cloud.StatusFailed || !m.Progress.Failed {
 		t.Errorf("failed create: %s %+v", m.Status, m.Progress)
 	}
-	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}); m.Status != cloud.StatusStopping {
+	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}, initUnknown); m.Status != cloud.StatusStopping {
 		t.Errorf("deleting: %s", m.Status)
 	}
 	p := pendingMachine("api-3", "acme", &pendingState{since: time.Now(), creating: true})
@@ -211,5 +211,35 @@ func TestNetworksAsRestrictedClient(t *testing.T) {
 	nets := networks(list, states)
 	if !nets[0].Usable || nets[0].Reach != cloud.ReachPrivate {
 		t.Errorf("reach from state: %+v", nets[0])
+	}
+}
+
+func TestCloudInitGatesRunning(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	if m := machine(inst, "acme", nil, initRunning); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting || m.Access.Ready {
+		t.Errorf("cloud-init still running: %s %d ready=%v", m.Status, m.Progress.Current, m.Access.Ready)
+	}
+	if m := machine(inst, "acme", nil, initDone); m.Status != cloud.StatusRunning {
+		t.Errorf("cloud-init done: %s", m.Status)
+	}
+	if m := machine(inst, "acme", nil, initError); m.Status != cloud.StatusFailed || !m.Progress.Failed || !strings.Contains(m.EngineInfo, "cloud-init") {
+		t.Errorf("cloud-init error: %s %+v", m.Status, m.Progress)
+	}
+}
+
+func TestParseCloudInitStatus(t *testing.T) {
+	cases := map[string]string{
+		"status: done\n":                          initDone,
+		"\nstatus: running\n":                     initRunning,
+		"status: error\nextended_status: error\n": initError,
+		"status: degraded done\n":                 initUnknown,
+		"status: disabled\n":                      initRunning,
+		"cloud-init: command not found":           initUnknown,
+	}
+	for in, want := range cases {
+		if got := parseCloudInitStatus(in); got != want {
+			t.Errorf("parse(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

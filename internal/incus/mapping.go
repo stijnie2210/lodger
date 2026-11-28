@@ -218,6 +218,31 @@ func configValue(inst api.Instance, key string) string {
 	return inst.ExpandedConfig[key]
 }
 
+const (
+	initUnknown = ""
+	initRunning = "running"
+	initDone    = "done"
+	initError   = "error"
+)
+
+func parseCloudInitStatus(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || strings.TrimSpace(k) != "status" {
+			continue
+		}
+		switch strings.TrimSpace(v) {
+		case "done":
+			return initDone
+		case "error", "degraded":
+			return initError
+		case "running", "not started", "not run", "disabled":
+			return initRunning
+		}
+	}
+	return initUnknown
+}
+
 type pendingState struct {
 	since    time.Time
 	creating bool
@@ -272,7 +297,7 @@ func nicNetwork(inst api.Instance) string {
 	return ""
 }
 
-func machine(inst api.InstanceFull, project string, p *pendingState) cloud.Machine {
+func machine(inst api.InstanceFull, project string, p *pendingState, initState string) cloud.Machine {
 	m := cloud.Machine{
 		ID:         inst.Name,
 		Name:       inst.Name,
@@ -309,12 +334,18 @@ func machine(inst api.InstanceFull, project string, p *pendingState) cloud.Machi
 			stamps[cloud.StageBooting] = cloud.Stamp(inst.State.StartedAt)
 		}
 		stamps[cloud.StagePreparing] = stamps[cloud.StageQueued]
-		if hasGlobalAddress(m.Addresses) {
-			m.Status = cloud.StatusRunning
-			current = cloud.StageRunning
-		} else {
+		switch {
+		case initState == initError:
+			m.Status = cloud.StatusFailed
+			m.EngineInfo = "cloud-init reported an error, so your SSH key or SSH server may be missing"
+			current = cloud.StageBooting
+			failed = true
+		case initState == initRunning || !hasGlobalAddress(m.Addresses):
 			m.Status = cloud.StatusStarting
 			current = cloud.StageBooting
+		default:
+			m.Status = cloud.StatusRunning
+			current = cloud.StageRunning
 		}
 	case p != nil && p.creating:
 		m.Status = cloud.StatusStarting
@@ -342,7 +373,7 @@ func hasGlobalAddress(addrs []cloud.Address) bool {
 }
 
 func pendingMachine(name, project string, p *pendingState) cloud.Machine {
-	return machine(api.InstanceFull{Instance: api.Instance{Name: name, Status: "Pending", CreatedAt: p.since}}, project, p)
+	return machine(api.InstanceFull{Instance: api.Instance{Name: name, Status: "Pending", CreatedAt: p.since}}, project, p, initUnknown)
 }
 
 func cloudInit(user, key string) (string, error) {
