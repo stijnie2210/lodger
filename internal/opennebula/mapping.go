@@ -258,6 +258,8 @@ func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed t
 		CPU:        vcpus(&v.Template),
 		MemoryMB:   memory(&v.Template),
 		DiskMB:     firstDiskSize(&v.Template),
+		Disks:      disks(&v.Template),
+		Busy:       busy(lcm),
 		User:       contextValue(&v.Template.Template, "USERNAME"),
 		Created:    time.Unix(int64(v.STime), 0).UTC(),
 		Owner:      v.UName,
@@ -292,6 +294,43 @@ func stampsOf(p cloud.Progress) [4]*time.Time {
 		}
 	}
 	return out
+}
+
+func disks(t *vm.Template) []cloud.Disk {
+	var out []cloud.Disk
+	for i, d := range t.GetDisks() {
+		id, _ := d.Get(shared.DiskID)
+		size, _ := d.GetI(shared.Size)
+		target, _ := d.Get(shared.TargetDisk)
+		kind, _ := d.Get("TYPE")
+		name, _ := d.Get("IMAGE")
+		disk := cloud.Disk{ID: id, Name: name, SizeMB: size, Root: i == 0}
+		if target != "" {
+			disk.Device = "/dev/" + target
+		}
+		if strings.EqualFold(kind, "fs") && !disk.Root {
+			disk.Removable = true
+			disk.Name = "Data disk " + id
+		}
+		if disk.Root {
+			disk.Name = "Root disk"
+		} else if disk.Name == "" {
+			disk.Name = "Disk " + id
+		}
+		out = append(out, disk)
+	}
+	return out
+}
+
+func busy(lcm string) string {
+	if strings.HasPrefix(lcm, "HOTPLUG") {
+		return "Changing a disk"
+	}
+	return ""
+}
+
+func volatileDisk(sizeGB int) string {
+	return fmt.Sprintf(`DISK=[TYPE="fs",SIZE="%d",DEV_PREFIX="vd"]`, sizeGB*1024)
 }
 
 func firstDiskSize(t *vm.Template) int {
@@ -362,7 +401,9 @@ func status(state, lcm string) cloud.Status {
 		return cloud.StatusUnknown
 	}
 	switch {
-	case lcm == "RUNNING":
+	case strings.HasPrefix(lcm, "HOTPLUG") && strings.HasSuffix(lcm, "_POWEROFF"):
+		return cloud.StatusStopped
+	case lcm == "RUNNING", strings.HasPrefix(lcm, "HOTPLUG"):
 		return cloud.StatusRunning
 	case strings.Contains(lcm, "FAILURE"):
 		return cloud.StatusFailed
@@ -382,10 +423,10 @@ const (
 	quotaUnlimited = -2
 )
 
-func vmLimits(q, defaults shared.QuotasList) (cpu, mem, vms cloud.Limit) {
+func vmLimits(q, defaults shared.QuotasList) (cpu, mem, vms, disk cloud.Limit) {
 	unlimited := cloud.Limit{Unlimited: true}
 	if len(q.VM) == 0 {
-		return unlimited, unlimited, unlimited
+		return unlimited, unlimited, unlimited, unlimited
 	}
 	cur := q.VM[0]
 	var def *shared.VMQuota
@@ -395,7 +436,8 @@ func vmLimits(q, defaults shared.QuotasList) (cpu, mem, vms cloud.Limit) {
 	cpu = limit(float64(cur.CPUUsed), float64(cur.CPU), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.CPU) }))
 	mem = limit(float64(cur.MemoryUsed), float64(cur.Memory), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.Memory) }))
 	vms = limit(float64(cur.VMsUsed), float64(cur.VMs), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.VMs) }))
-	return cpu, mem, vms
+	disk = limit(float64(cur.SystemDiskSizeUsed), float64(cur.SystemDiskSize), defaultOf(def, func(d *shared.VMQuota) float64 { return float64(d.SystemDiskSize) }))
+	return cpu, mem, vms, disk
 }
 
 func defaultOf(d *shared.VMQuota, f func(*shared.VMQuota) float64) float64 {
@@ -429,9 +471,9 @@ func tighter(a, b cloud.Limit) cloud.Limit {
 }
 
 func combineQuota(user, userDefaults, group, groupDefaults shared.QuotasList) cloud.Quota {
-	uc, um, uv := vmLimits(user, userDefaults)
-	gc, gm, gv := vmLimits(group, groupDefaults)
-	return cloud.Quota{CPU: tighter(uc, gc), MemoryMB: tighter(um, gm), VMs: tighter(uv, gv)}
+	uc, um, uv, ud := vmLimits(user, userDefaults)
+	gc, gm, gv, gd := vmLimits(group, groupDefaults)
+	return cloud.Quota{CPU: tighter(uc, gc), MemoryMB: tighter(um, gm), VMs: tighter(uv, gv), DiskMB: tighter(ud, gd)}
 }
 
 var replacedContextKeys = map[string]bool{

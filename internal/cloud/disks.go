@@ -4,6 +4,13 @@ import "fmt"
 
 const maxDiskGB = 4096
 
+func CanChangeDisksOf(m Machine) error {
+	if m.Busy != "" {
+		return StateError{m.Busy + " is still in progress. Try again in a moment."}
+	}
+	return CanChangeDisks(m.Status)
+}
+
 func CanChangeDisks(s Status) error {
 	if s != StatusRunning && s != StatusStopped {
 		return StateError{"Disks can only be added or removed while the machine is running or stopped."}

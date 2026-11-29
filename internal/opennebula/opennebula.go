@@ -343,9 +343,48 @@ func (e *Engine) Version(ctx context.Context) (string, error) {
 }
 
 func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
-	return cloud.StateError{Message: "Extra disks aren't supported on this cloud yet."}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanChangeDisksOf(m); err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.ValidateDisk(sizeGB, offer.Quota); err != nil {
+		return err
+	}
+	n, _ := parseID(id)
+	if err := e.ctrl.VM(n).DiskAttachContext(ctx, volatileDisk(sizeGB)); err != nil {
+		return fmt.Errorf("adding a disk to machine %s: %w", id, err)
+	}
+	return nil
 }
 
 func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
-	return cloud.StateError{Message: "Extra disks aren't supported on this cloud yet."}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanChangeDisksOf(m); err != nil {
+		return err
+	}
+	for _, d := range m.Disks {
+		if d.ID != diskID {
+			continue
+		}
+		if !d.Removable {
+			return cloud.StateError{Message: "Only extra data disks can be removed, not the root disk or an image."}
+		}
+		n, _ := parseID(id)
+		disk, _ := strconv.Atoi(diskID)
+		if err := e.ctrl.VM(n).Disk(disk).DetachContext(ctx); err != nil {
+			return fmt.Errorf("removing disk %s from machine %s: %w", diskID, id, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: disk %s", cloud.ErrNotFound, diskID)
 }

@@ -354,3 +354,32 @@ func TestMachineDiskSize(t *testing.T) {
 		t.Errorf("disk: %d", m.DiskMB)
 	}
 }
+
+func TestDisksAndHotplug(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/vm.xml")
+	withData := strings.Replace(string(raw), "<SIZE><![CDATA[10240]]></SIZE></DISK>", "<SIZE><![CDATA[10240]]></SIZE><TARGET><![CDATA[vda]]></TARGET></DISK><DISK><DISK_ID><![CDATA[2]]></DISK_ID><SIZE><![CDATA[20480]]></SIZE><TARGET><![CDATA[vdb]]></TARGET><TYPE><![CDATA[fs]]></TYPE></DISK>", 1)
+	var v vm.VM
+	if err := xml.Unmarshal([]byte(withData), &v); err != nil {
+		t.Fatal(err)
+	}
+	m := machine(&v, nil, "tenant", time.Now(), time.Time{})
+	if len(m.Disks) != 2 {
+		t.Fatalf("%+v", m.Disks)
+	}
+	root, data := m.Disks[0], m.Disks[1]
+	if !root.Root || root.Removable || root.Device != "/dev/vda" || root.SizeMB != 10240 {
+		t.Errorf("root: %+v", root)
+	}
+	if data.Root || !data.Removable || data.ID != "2" || data.Device != "/dev/vdb" || data.SizeMB != 20480 {
+		t.Errorf("data: %+v", data)
+	}
+	if got := volatileDisk(20); got != `DISK=[TYPE="fs",SIZE="20480",DEV_PREFIX="vd"]` {
+		t.Errorf("attach template: %s", got)
+	}
+	if status("ACTIVE", "HOTPLUG") != cloud.StatusRunning || status("ACTIVE", "HOTPLUG_PROLOG_POWEROFF") != cloud.StatusStopped {
+		t.Error("attaching a disk keeps the machine running")
+	}
+	if busy("HOTPLUG") == "" || busy("RUNNING") != "" {
+		t.Error("a hotplug marks the machine busy")
+	}
+}

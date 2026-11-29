@@ -24,6 +24,9 @@ func TestValidateDisk(t *testing.T) {
 	if err := CanChangeDisks(StatusStarting); !errors.As(err, &serr) {
 		t.Errorf("busy machine: %v", err)
 	}
+	if err := CanChangeDisksOf(Machine{Status: StatusRunning, Busy: "Changing a disk"}); !errors.As(err, &serr) {
+		t.Errorf("busy machine: %v", err)
+	}
 	if CanChangeDisks(StatusStopped) != nil || CanChangeDisks(StatusRunning) != nil {
 		t.Error("running and stopped machines can change disks")
 	}

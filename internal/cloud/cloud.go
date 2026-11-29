@@ -185,4 +185,5 @@ type Machine struct {
 	Access     Access    `json:"access"`
 	Progress   Progress  `json:"progress"`
 	Problem    string    `json:"problem,omitempty"`
+	Busy       string    `json:"busy,omitempty"`
 }
