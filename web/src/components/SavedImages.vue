@@ -261,8 +261,10 @@ async function submit() {
         </div>
         <fieldset v-else class="field kind" aria-describedby="import-kind-help">
           <legend>Runs as</legend>
-          <label class="choice"><input v-model="form.kind" type="radio" value="container" /> Container</label>
-          <label class="choice"><input v-model="form.kind" type="radio" value="vm" /> Virtual machine</label>
+          <div class="choices">
+            <label class="choice"><input v-model="form.kind" type="radio" value="container" /> Container</label>
+            <label class="choice"><input v-model="form.kind" type="radio" value="vm" /> Virtual machine</label>
+          </div>
           <p id="import-kind-help" :class="errors.kind ? 'error' : 'small muted'">{{ errors.kind || 'Containers start faster; a VM has its own kernel.' }}</p>
         </fieldset>
       </div>
@@ -305,7 +307,8 @@ async function submit() {
 .field.wide { grid-column: 1 / -1; }
 .field label, .kind legend { font-weight: 700; font-stretch: var(--tight); }
 .kind { border: 0; margin: 0; padding: 0; }
-.choice { display: inline-flex; align-items: center; gap: 8px; margin-right: 20px; min-height: 44px; font-weight: 500; }
+.choices { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.choice { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 500; }
 .choice input { width: 18px; height: 18px; accent-color: var(--ink); }
 .text {
   width: 100%;
