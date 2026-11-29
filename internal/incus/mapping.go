@@ -115,6 +115,7 @@ func images(list []api.Image, st storage) []cloud.Image {
 		}
 		if from := img.Properties[savedFromProperty]; from != "" {
 			i.SavedFrom = from
+			i.Description = "Saved from " + from
 			i.Deletable = true
 			i.SizeMB = int(img.Size / (1 << 20))
 		}

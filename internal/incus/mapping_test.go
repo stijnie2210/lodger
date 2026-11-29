@@ -487,3 +487,17 @@ func TestSizeConfig(t *testing.T) {
 		t.Error("Lodger reads back what it writes")
 	}
 }
+
+func TestSavedImage(t *testing.T) {
+	list := []api.Image{{
+		Fingerprint: "abc123",
+		Type:        "container",
+		Size:        212 << 20,
+		Aliases:     []api.ImageAlias{{Name: "golden"}},
+		ImagePut:    api.ImagePut{Properties: map[string]string{"description": "golden", savedFromProperty: "web-1", "variant": "cloud", "os": "Debian"}},
+	}}
+	got := images(list, storage{pool: "default", driver: "dir"})
+	if len(got) != 1 || got[0].Name != "golden" || got[0].Description != "Saved from web-1" || !got[0].Deletable || got[0].SizeMB != 212 {
+		t.Errorf("%+v", got)
+	}
+}

@@ -725,7 +725,7 @@ func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
 	}
 	post := api.ImagesPost{
 		Source:   &api.ImagesPostSource{Type: "instance", Name: id},
-		ImagePut: api.ImagePut{Properties: map[string]string{"description": "Saved from " + m.Name, savedFromProperty: m.Name}},
+		ImagePut: api.ImagePut{Properties: map[string]string{"description": name, savedFromProperty: m.Name}},
 		Aliases:  []api.ImageAlias{{Name: name, Description: "Saved from " + m.Name}},
 	}
 	return e.background(id, "Saving an image", func() error {
