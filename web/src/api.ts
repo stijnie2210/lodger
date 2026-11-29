@@ -39,5 +39,9 @@ export const api = {
   create: (spec: Spec) => request<Machine>('POST', '/api/machines', spec),
   remove: (id: string) => request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}`),
   stop: (id: string) => request<void>('POST', `/api/machines/${encodeURIComponent(id)}/stop`),
+  addDisk: (id: string, sizeGB: number) =>
+    request<void>('POST', `/api/machines/${encodeURIComponent(id)}/disks`, { sizeGB }),
+  removeDisk: (id: string, disk: string) =>
+    request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}/disks/${encodeURIComponent(disk)}`),
   start: (id: string) => request<void>('POST', `/api/machines/${encodeURIComponent(id)}/start`),
 }

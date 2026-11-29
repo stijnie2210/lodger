@@ -3,11 +3,12 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Check, Copy, Play, Square, Trash2 } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
-import { ago, memory, reachText, settled, size, stampTime, statusLine } from '../format'
+import { ago, reachText, settled, size, stampTime, statusLine } from '../format'
 import { refreshOffer, shared } from '../state'
 import type { Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
 import StatusLine from '../components/StatusLine.vue'
+import DiskList from '../components/DiskList.vue'
 import { useNow } from '../useNow'
 import { copyText } from '../clipboard'
 import { usePoll } from '../usePoll'
@@ -60,7 +61,7 @@ const poll = usePoll(async () => {
     const m = await api.machine(props.id)
     machine.value = m
     error.value = ''
-    return settled(m.status) ? 15000 : 1500
+    return settled(m.status) && !m.busy ? 15000 : 1500
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
       if (deleting.value || machine.value?.status === 'deleting') {
@@ -251,7 +252,6 @@ async function remove() {
           <dl>
             <div><dt>Image</dt><dd>{{ machine.image || 'Unknown' }}</dd></div>
             <div><dt>Size</dt><dd>{{ size(machine.cpu, machine.memoryMB) }}</dd></div>
-            <div v-if="machine.diskMB"><dt>Disk</dt><dd>{{ memory(machine.diskMB) }}</dd></div>
             <div>
               <dt>Addresses</dt>
               <dd>
@@ -277,6 +277,8 @@ async function remove() {
           </dl>
         </section>
       </div>
+
+      <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
 
       <section class="delete-zone" aria-labelledby="danger-title">
         <h2 id="danger-title" class="section-title">Delete this machine</h2>

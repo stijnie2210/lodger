@@ -76,6 +76,7 @@ export interface Quota {
   cpu: Limit
   memoryMB: Limit
   vms: Limit
+  diskMB: Limit
 }
 
 export interface Offer {
@@ -128,6 +129,18 @@ export interface Machine {
   access: Access
   progress: Progress
   problem?: string
+  busy?: string
+  disks: Disk[]
+}
+
+export interface Disk {
+  id: string
+  name: string
+  sizeMB: number
+  root: boolean
+  removable: boolean
+  device?: string
+  note?: string
 }
 
 export interface Spec {
