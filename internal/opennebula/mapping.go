@@ -233,6 +233,15 @@ func reportsReady(v *vm.VM) bool {
 	return strings.EqualFold(contextValue(t, "REPORT_READY"), "YES") && contextValue(t, "ONEGATE_ENDPOINT") != ""
 }
 
+type gateDown func(endpoint string) bool
+
+func waitsForReady(v *vm.VM, down gateDown) bool {
+	if !reportsReady(v) {
+		return false
+	}
+	return down == nil || !down(contextValue(&v.Template.Template, "ONEGATE_ENDPOINT"))
+}
+
 func runningSince(v *vm.VM, resumed time.Time) time.Time {
 	started := time.Unix(int64(v.STime), 0)
 	if n := len(v.HistoryRecords); n > 0 && v.HistoryRecords[n-1].RSTime > 0 {
@@ -244,8 +253,8 @@ func runningSince(v *vm.VM, resumed time.Time) time.Time {
 	return started
 }
 
-func waitingForReady(v *vm.VM, st cloud.Status, now, resumed time.Time) (waiting, gaveUp bool) {
-	if st != cloud.StatusRunning || !reportsReady(v) {
+func waitingForReady(v *vm.VM, st cloud.Status, now, resumed time.Time, down gateDown) (waiting, gaveUp bool) {
+	if st != cloud.StatusRunning || !waitsForReady(v, down) {
 		return false, false
 	}
 	if ready, _ := v.UserTemplate.GetStr("READY"); strings.EqualFold(ready, "YES") {
@@ -258,6 +267,10 @@ func waitingForReady(v *vm.VM, st cloud.Status, now, resumed time.Time) (waiting
 }
 
 func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed time.Time) cloud.Machine {
+	return machineWith(v, imageNames, user, now, resumed, nil)
+}
+
+func machineWith(v *vm.VM, imageNames map[string]string, user string, now, resumed time.Time, down gateDown) cloud.Machine {
 	state, lcm, _ := v.StateString()
 	m := cloud.Machine{
 		ID:         strconv.Itoa(v.ID),
@@ -280,7 +293,7 @@ func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed t
 	for _, nic := range v.Template.GetNICs() {
 		m.Addresses = append(m.Addresses, nicAddresses(nic)...)
 	}
-	waiting, gaveUp := waitingForReady(v, m.Status, now, resumed)
+	waiting, gaveUp := waitingForReady(v, m.Status, now, resumed, down)
 	if waiting {
 		m.Status = cloud.StatusStarting
 	}
@@ -288,7 +301,7 @@ func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed t
 		m.Problem = "The machine didn't report that it finished booting, so SSH may not work yet."
 	}
 	m.Access = cloud.AccessFor(m)
-	if m.Status == cloud.StatusRunning && !reportsReady(v) && m.Access.Ready && now.Sub(runningSince(v, resumed)) < firstBootWindow {
+	if m.Status == cloud.StatusRunning && !waitsForReady(v, down) && m.Access.Ready && now.Sub(runningSince(v, resumed)) < firstBootWindow {
 		m.Access.Hint = firstBootCaution + " " + m.Access.Hint
 	}
 	m.Progress = progress(v, state, lcm, m.Status)

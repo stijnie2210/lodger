@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,6 +38,8 @@ type Engine struct {
 
 	mu      sync.Mutex
 	resumed map[int]time.Time
+	gates   map[string]gateCheck
+	http    *http.Client
 	netLock map[string]*sync.Mutex
 }
 
@@ -63,7 +66,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}}, nil
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}, gates: map[string]gateCheck{}, http: &http.Client{Timeout: 3 * time.Second}}, nil
 }
 
 func readAuth(path string) (string, string, error) {
@@ -183,7 +186,7 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	names := e.imageNames(ctx)
 	out := make([]cloud.Machine, 0, len(pool.VMs))
 	for i := range pool.VMs {
-		out = append(out, machine(&pool.VMs[i], names, e.user, time.Now(), e.resumedAt(pool.VMs[i].ID)))
+		out = append(out, machineWith(&pool.VMs[i], names, e.user, time.Now(), e.resumedAt(pool.VMs[i].ID), e.oneGateDown))
 	}
 	return out, nil
 }
@@ -200,7 +203,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(v, e.imageNames(ctx), e.user, time.Now(), e.resumedAt(n)), nil
+	return machineWith(v, e.imageNames(ctx), e.user, time.Now(), e.resumedAt(n), e.oneGateDown), nil
 }
 
 func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
@@ -312,6 +315,37 @@ func (e *Engine) Start(ctx context.Context, id string) error {
 	e.resumed[n] = time.Now()
 	e.mu.Unlock()
 	return nil
+}
+
+const gateRecheck = time.Minute
+
+type gateCheck struct {
+	at   time.Time
+	down bool
+}
+
+func (e *Engine) oneGateDown(endpoint string) bool {
+	if endpoint == "" {
+		return false
+	}
+	e.mu.Lock()
+	c, ok := e.gates[endpoint]
+	e.mu.Unlock()
+	if ok && time.Since(c.at) < gateRecheck {
+		return c.down
+	}
+	down := false
+	if resp, err := e.http.Get(endpoint); err == nil {
+		resp.Body.Close()
+		down = resp.StatusCode >= 500
+	}
+	if down {
+		slog.Warn("OneGate answers with an error, so Lodger doesn't wait for machines to report READY", "endpoint", endpoint)
+	}
+	e.mu.Lock()
+	e.gates[endpoint] = gateCheck{at: time.Now(), down: down}
+	e.mu.Unlock()
+	return down
 }
 
 func (e *Engine) resumedAt(id int) time.Time {

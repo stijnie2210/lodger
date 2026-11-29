@@ -305,6 +305,29 @@ func TestWaitsForReportReady(t *testing.T) {
 	}
 }
 
+func TestDoesntWaitWhenOneGateIsDown(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/vm.xml")
+	withReport := strings.Replace(string(raw), "<USERNAME><![CDATA[ubuntu]]></USERNAME></CONTEXT>", "<USERNAME><![CDATA[ubuntu]]></USERNAME><REPORT_READY><![CDATA[YES]]></REPORT_READY><ONEGATE_ENDPOINT><![CDATA[https://gate.example.net]]></ONEGATE_ENDPOINT></CONTEXT>", 1)
+	var v vm.VM
+	if err := xml.Unmarshal([]byte(withReport), &v); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(1764000020, 0).Add(20 * time.Second)
+	var asked string
+	down := func(endpoint string) bool { asked = endpoint; return true }
+	m := machineWith(&v, nil, "tenant", at, time.Time{}, down)
+	if asked != "https://gate.example.net" {
+		t.Errorf("asked about %q", asked)
+	}
+	if m.Status != cloud.StatusRunning || !strings.Contains(m.Access.Hint, "first boot") {
+		t.Errorf("with OneGate down nothing can report READY: %s %q", m.Status, m.Access.Hint)
+	}
+	up := func(string) bool { return false }
+	if m := machineWith(&v, nil, "tenant", at, time.Time{}, up); m.Status != cloud.StatusStarting {
+		t.Errorf("with OneGate up Lodger waits: %s", m.Status)
+	}
+}
+
 func TestExtraTemplateAsksForReady(t *testing.T) {
 	var base tmpl.Template
 	load(t, "template.xml", &base)
