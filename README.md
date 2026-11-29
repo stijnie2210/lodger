@@ -2,13 +2,47 @@
 
 Lodger is a small web UI for people who rent a slice of someone else's cloud. Your provider gives you a group, a quota and API credentials; Lodger runs on your own machine with those credentials and lets you create a machine, follow it while it boots and copy the SSH command to reach it. You don't need to know what a template, a context or an address range is, and your provider doesn't have to install anything.
 
-Engines: OpenNebula and Incus.
+Engines: OpenNebula (6.10 and later) and Incus.
+
+![A running machine in Lodger: its route from queued to running, the SSH command to copy, its disks and details](docs/screenshots/machine.png)
+
+## What it does
+
+- **Create a machine** from your provider's images, in a preset size or your own CPU, memory and disk, on a network that can actually give it an address. Choices that would fail, such as a size over your quota or a network that only hands out MAC addresses, are struck through with the reason.
+- **Follow it until you can log in.** Every machine shows one route: queued, preparing its disk, booting, running. Running means booted, not just started, wherever the cloud can tell.
+- **Connect.** The SSH command with your key's user, ready to copy, and a note when the address is private and you need your VPN or a jump host.
+- **Look after it.** Stop and start, change CPU and memory, add and remove empty disks, save restore points of its root disk and go back to one, save a stopped machine as an image to make more like it, and delete it.
+- **Stay within bounds.** Your quota is shown and checked before anything is created or grown.
+- **Look without touching.** `-read-only` refuses every change, for the first time you point Lodger at a cloud that matters.
+
+## What it doesn't do
+
+Lodger is for the tenant, not for whoever runs the cloud. It doesn't manage templates, networks, users, groups, quotas or permissions; it doesn't set up firewalls, a VPN or a jump host; and it isn't a hosted service. It runs on your own computer, for you, with your own credentials.
+
+| | |
+|---|---|
+| ![The machine list with the route of each machine](docs/screenshots/machines.png) | ![A new machine being prepared](docs/screenshots/booting.png) |
+| ![Creating a machine](docs/screenshots/new-machine.png) | |
 
 ## Status
 
-Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, add and remove extra disks, save restore points and go back to them, change their CPU and memory, save a stopped machine as an image to make more like it, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, against a provider's OpenNebula 6.10.5 (Ceph, Open vSwitch), and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
+Early. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, against a provider's OpenNebula 6.10.5 (Ceph, Open vSwitch), and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) and [Verified on Incus](#verified-on-incus) for what that covered.
 
-## Try it
+## Install
+
+Download the archive for your system from the [releases](../../releases), unpack it and run the demo:
+
+```sh
+tar xzf lodger-v0.1.0-darwin-arm64.tar.gz
+cd lodger-v0.1.0-darwin-arm64
+./lodger -demo
+```
+
+Open http://127.0.0.1:7878. The demo has a public, a private and a MAC-only network, a 16 CPU / 32 GB quota and a few machines, one of which failed while booting. It offers the public keys in `~/.ssh/*.pub`. There are builds for macOS and Linux, on Apple silicon / arm64 and Intel / amd64; `SHA256SUMS` has their checksums.
+
+On macOS, a file downloaded with a browser is quarantined, and the binary isn't signed. Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
+
+### Build from source
 
 Requirements: Go 1.27 and Node 24.
 
@@ -16,8 +50,6 @@ Requirements: Go 1.27 and Node 24.
 make build
 ./lodger -demo
 ```
-
-Open http://127.0.0.1:7878. The demo has a public, a private and a MAC-only network, a 16 CPU / 32 GB quota and a few machines, one of which failed while booting. It offers the public keys in `~/.ssh/*.pub`.
 
 ## Use it with OpenNebula
 
@@ -122,6 +154,8 @@ Checked on 2026-11-29 against Incus 6.0.5 (Ubuntu's package) with a client certi
 make dev-api    # demo engine on :7878
 make dev-web    # Vite on :5173, proxies /api to :7878
 make test       # Go tests and the TypeScript check
+make vulncheck  # govulncheck, failing on anything Lodger reaches except the accepted Incus server advisories
+make dist       # release archives for macOS and Linux in dist/
 ```
 
 The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
