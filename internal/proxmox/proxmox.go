@@ -193,7 +193,7 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 		Images:   images(res, configs),
 		Networks: e.networks(ctx, p),
 		Keys:     cloud.LocalKeys(e.home),
-		Quota:    unlimited(),
+		Quota:    usage(e.mine(res)),
 	}
 	if _, ok := storageOf(p); !ok {
 		for i := range o.Images {
@@ -251,7 +251,7 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	}
 	now := time.Now()
 	seen := map[int]bool{}
-	var out []cloud.Machine
+	out := []cloud.Machine{}
 	for _, r := range e.mine(res) {
 		seen[r.VMID] = true
 		out = append(out, machine(r, e.observe(ctx, r), e.pool, e.pendingFor(r.VMID), now))
@@ -259,7 +259,7 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	e.mu.Lock()
 	for id, p := range e.pending {
 		if !seen[id] && (p.creating || p.createErr != "") {
-			out = append(out, pendingMachine(id, p.task, e.pool, p))
+			out = append(out, pendingMachine(id, e.pool, p))
 		}
 	}
 	e.mu.Unlock()
@@ -289,7 +289,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 	if err != nil {
 		if errors.Is(err, cloud.ErrNotFound) && vmid > 0 {
 			if p := e.pendingFor(vmid); p != nil && (p.creating || p.createErr != "") {
-				return pendingMachine(vmid, p.task, e.pool, p), nil
+				return pendingMachine(vmid, e.pool, p), nil
 			}
 		}
 		return cloud.Machine{}, err
@@ -390,12 +390,12 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 		return cloud.Machine{}, fmt.Errorf("Proxmox gave an unexpected machine ID %q", next)
 	}
 
-	pend := &pendingState{since: time.Now(), creating: true, node: tpl.Node, task: spec.Name}
+	pend := &pendingState{since: time.Now(), creating: true, node: tpl.Node, name: spec.Name, image: img.Name, imageID: img.ID, user: img.User, cpu: size.CPU, memoryMB: size.MemoryMB}
 	e.mu.Lock()
 	e.pending[vmid] = pend
 	e.mu.Unlock()
 
-	plan := build{tpl: tpl, vmid: vmid, spec: spec, img: img, size: size, key: key.Public, store: store}
+	plan := build{at: pend.since, tpl: tpl, vmid: vmid, spec: spec, img: img, size: size, key: key.Public, store: store}
 	go func() {
 		bctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
 		defer cancel()
@@ -411,10 +411,11 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 		delete(e.pending, vmid)
 	}()
 
-	return pendingMachine(vmid, spec.Name, e.pool, e.pendingFor(vmid)), nil
+	return pendingMachine(vmid, e.pool, e.pendingFor(vmid)), nil
 }
 
 type build struct {
+	at    time.Time
 	tpl   resource
 	vmid  int
 	spec  cloud.Spec
@@ -458,7 +459,7 @@ func (e *Engine) build(ctx context.Context, b build) error {
 		"sshkeys":     {encodeSSHKeys(strings.TrimSpace(b.key))},
 		"ipconfig0":   {"ip=dhcp"},
 		"net0":        {withBridge(cfg.str("net0"), b.spec.NetworkID)},
-		"description": {imageNote(b.img)},
+		"description": {imageNote(b.img, b.at)},
 	}
 	if err := e.run(ctx, http.MethodPut, node, vmPath(node, b.vmid)+"/config", set); err != nil {
 		return fmt.Errorf("configuring the new machine: %w", err)

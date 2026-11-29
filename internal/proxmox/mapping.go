@@ -198,7 +198,7 @@ func parseSizeMB(s string) int {
 
 func disksOf(cfg vmConfig) []cloud.Disk {
 	boot := bootDisk(cfg)
-	var out []cloud.Disk
+	out := []cloud.Disk{}
 	for _, k := range diskKeys(cfg) {
 		d := cloud.Disk{ID: k, Name: k, SizeMB: parseSizeMB(optionValue(cfg.str(k), "size")), Device: k}
 		if k == boot {
@@ -248,7 +248,7 @@ func image(r resource, cfg vmConfig) cloud.Image {
 }
 
 func images(resources []resource, configs map[int]vmConfig) []cloud.Image {
-	var out []cloud.Image
+	out := []cloud.Image{}
 	for _, r := range resources {
 		cfg, ok := configs[r.VMID]
 		if r.Type != "qemu" || r.Template != 1 || !ok {
@@ -309,13 +309,23 @@ func rangeSize(s subnet) int {
 	return total
 }
 
-func unlimited() cloud.Quota {
-	u := cloud.Limit{Unlimited: true}
-	return cloud.Quota{CPU: u, MemoryMB: u, VMs: u, DiskMB: u}
+func usage(machines []resource) cloud.Quota {
+	var cpu, memMB, diskMB float64
+	for _, r := range machines {
+		cpu += r.MaxCPU
+		memMB += float64(r.MaxMem / (1024 * 1024))
+		diskMB += float64(r.MaxDisk / (1024 * 1024))
+	}
+	return cloud.Quota{
+		CPU:      cloud.Limit{Used: cpu, Unlimited: true},
+		MemoryMB: cloud.Limit{Used: memMB, Unlimited: true},
+		VMs:      cloud.Limit{Used: float64(len(machines)), Unlimited: true},
+		DiskMB:   cloud.Limit{Used: diskMB, Unlimited: true},
+	}
 }
 
 func addresses(ifaces []agentInterface, network string) []cloud.Address {
-	var out []cloud.Address
+	out := []cloud.Address{}
 	for _, i := range ifaces {
 		if i.Name == "lo" {
 			continue
@@ -371,23 +381,39 @@ func createdAt(cfg vmConfig) time.Time {
 
 const imageMarker = "Created with Lodger from "
 
-var imageMarkerPattern = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(imageMarker) + `(.+) \(template ([0-9]+)\)\s*$`)
+var imageMarkerPattern = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(imageMarker) + `(.+) \(template ([0-9]+)\)(?: on ([0-9TZ:-]+))?\s*$`)
 
-func imageNote(img cloud.Image) string {
-	return fmt.Sprintf("%s%s (template %s)", imageMarker, img.Name, img.ID)
+func imageNote(img cloud.Image, at time.Time) string {
+	return fmt.Sprintf("%s%s (template %s) on %s", imageMarker, img.Name, img.ID, at.UTC().Format(time.RFC3339))
 }
 
-func imageFromNote(description string) (name, id string) {
+type note struct {
+	image   string
+	imageID string
+	created time.Time
+}
+
+func noteOf(description string) note {
 	m := imageMarkerPattern.FindStringSubmatch(description)
 	if m == nil {
-		return "", ""
+		return note{}
 	}
-	return m[1], m[2]
+	n := note{image: m[1], imageID: m[2]}
+	if t, err := time.Parse(time.RFC3339, m[3]); err == nil {
+		n.created = t.UTC()
+	}
+	return n
 }
 
 type pendingState struct {
 	since     time.Time
 	node      string
+	name      string
+	image     string
+	imageID   string
+	user      string
+	cpu       int
+	memoryMB  int
 	creating  bool
 	deleting  bool
 	stopping  bool
@@ -418,13 +444,30 @@ func machine(r resource, o observed, pool string, p *pendingState, now time.Time
 		MemoryMB:   o.cfg.int("memory", int(r.MaxMem/(1024*1024))),
 		DiskMB:     int(r.MaxDisk / (1024 * 1024)),
 		User:       o.cfg.str("ciuser"),
-		Created:    createdAt(o.cfg),
 		Owner:      pool,
 		Mine:       true,
 		Addresses:  addresses(o.interfaces, bridgeOf(o.cfg)),
 		Disks:      disksOf(o.cfg),
 	}
-	m.Image, m.ImageID = imageFromNote(o.cfg.str("description"))
+	n := noteOf(o.cfg.str("description"))
+	m.Image, m.ImageID, m.Created = n.image, n.imageID, n.created
+	if m.Created.IsZero() {
+		m.Created = createdAt(o.cfg)
+	}
+	if p != nil && p.creating {
+		if m.Name == "" {
+			m.Name = p.name
+		}
+		if m.Image == "" {
+			m.Image, m.ImageID = p.image, p.imageID
+		}
+		if m.User == "" {
+			m.User = p.user
+		}
+		if p.cpu > 0 {
+			m.CPU, m.MemoryMB = p.cpu, p.memoryMB
+		}
+	}
 	if m.Name == "" {
 		m.Name = m.ID
 	}
@@ -508,6 +551,6 @@ func machine(r resource, o observed, pool string, p *pendingState, now time.Time
 
 const notYet = "Lodger can't do this on Proxmox yet."
 
-func pendingMachine(id int, name, pool string, p *pendingState) cloud.Machine {
-	return machine(resource{VMID: id, Name: name, Status: "pending"}, observed{cfg: vmConfig{}}, pool, p, time.Now())
+func pendingMachine(id int, pool string, p *pendingState) cloud.Machine {
+	return machine(resource{VMID: id, Status: "pending"}, observed{cfg: vmConfig{}}, pool, p, time.Now())
 }

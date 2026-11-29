@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,30 @@ func TestImagesOnlyTemplates(t *testing.T) {
 	got := images(res, map[int]vmConfig{9000: cfg(t, templateConfig), 100: cfg(t, templateConfig), 200: cfg(t, templateConfig)})
 	if len(got) != 1 || got[0].ID != "9000" {
 		t.Errorf("images = %+v", got)
+	}
+}
+
+func TestEmptyListsAreNotNull(t *testing.T) {
+	for name, v := range map[string]any{
+		"images":    images(nil, nil),
+		"addresses": addresses(nil, ""),
+		"disks":     disksOf(vmConfig{}),
+		"pending":   pendingMachine(101, "acme", &pendingState{creating: true, name: "db"}),
+	} {
+		b, _ := json.Marshal(v)
+		if string(b) == "null" || strings.Contains(string(b), ":null") {
+			t.Errorf("%s marshals with null: %s", name, b)
+		}
+	}
+}
+
+func TestUsageWithoutLimits(t *testing.T) {
+	q := usage([]resource{{MaxCPU: 2, MaxMem: 2 << 30, MaxDisk: 10 << 30}, {MaxCPU: 1, MaxMem: 1 << 30, MaxDisk: 3 << 30}})
+	if !q.CPU.Unlimited || q.CPU.Used != 3 || q.MemoryMB.Used != 3072 || q.VMs.Used != 2 || q.DiskMB.Used != 13312 {
+		t.Errorf("usage = %+v", q)
+	}
+	if !q.CPU.Allows(64) || !q.VMs.Allows(1) {
+		t.Error("without limits everything fits")
 	}
 }
 
@@ -111,9 +136,13 @@ func TestConfigHelpers(t *testing.T) {
 	if got := createdAt(cfg(t, templateConfig)); !got.Equal(time.Unix(1795991394, 0)) {
 		t.Errorf("createdAt = %v", got)
 	}
-	note := imageNote(cloud.Image{ID: "9000", Name: "debian-13"})
-	if name, id := imageFromNote("something else\n" + note + "\n"); name != "debian-13" || id != "9000" {
-		t.Errorf("imageFromNote = %q, %q", name, id)
+	at := time.Date(2026, 11, 29, 22, 41, 21, 0, time.UTC)
+	n := noteOf("something else\n" + imageNote(cloud.Image{ID: "9000", Name: "debian-13"}, at) + "\n")
+	if n.image != "debian-13" || n.imageID != "9000" || !n.created.Equal(at) {
+		t.Errorf("noteOf = %+v", n)
+	}
+	if old := noteOf("Created with Lodger from debian-13 (template 9000)"); old.image != "debian-13" || !old.created.IsZero() {
+		t.Errorf("a note without a time = %+v", old)
 	}
 	if !agentEnabled(cfg(t, `{"agent":"1"}`)) || agentEnabled(cfg(t, `{"agent":"enabled=0"}`)) || agentEnabled(vmConfig{}) {
 		t.Error("agentEnabled")
@@ -123,13 +152,16 @@ func TestConfigHelpers(t *testing.T) {
 func TestMachineStatus(t *testing.T) {
 	now := time.Unix(1795995000, 0)
 	running := resource{Type: "qemu", VMID: 100, Name: "web", Node: "pve9", Pool: "acme", Status: "running", Uptime: 60}
-	c := cfg(t, `{"agent":"enabled=1","ciuser":"debian","cores":2,"memory":"2048","meta":"ctime=1795994900","net0":"virtio=BC:24:11:00:00:01,bridge=tenant","boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.qcow2,size=10G","description":"Created with Lodger from debian-13 (template 9000)"}`)
+	c := cfg(t, `{"agent":"enabled=1","ciuser":"debian","cores":2,"memory":"2048","meta":"ctime=1795994900","net0":"virtio=BC:24:11:00:00:01,bridge=tenant","boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.qcow2,size=10G","description":"Created with Lodger from debian-13 (template 9000) on 2026-11-29T22:41:21Z"}`)
 	var ifaces []agentInterface
 	json.Unmarshal([]byte(`[{"name":"eth0","ip-addresses":[{"ip-address":"10.20.0.150","ip-address-type":"ipv4","prefix":24}]}]`), &ifaces)
 
 	m := machine(running, observed{cfg: c, agentUp: true, interfaces: ifaces}, "acme", nil, now)
 	if m.Status != cloud.StatusRunning || m.Access.Command != "ssh debian@10.20.0.150" || m.CPU != 2 || m.MemoryMB != 2048 || m.Image != "debian-13" || m.ImageID != "9000" {
 		t.Errorf("running = %+v", m)
+	}
+	if !m.Created.Equal(time.Date(2026, 11, 29, 22, 41, 21, 0, time.UTC)) {
+		t.Errorf("created = %v, want the time in Lodger's note, not the template's ctime", m.Created)
 	}
 	if m.Progress.Current != cloud.StageRunning || m.Progress.Stages[cloud.StageBooting].At == nil {
 		t.Errorf("progress = %+v", m.Progress)
@@ -165,7 +197,7 @@ func TestMachineStatus(t *testing.T) {
 		t.Errorf("locked by clone = %s %d", m.Status, m.Progress.Current)
 	}
 
-	p := &pendingState{since: now, creating: true}
+	p := &pendingState{since: now, creating: true, name: "db", image: "debian-13", imageID: "9000", user: "debian", cpu: 2, memoryMB: 2048}
 	if m := machine(stopped, observed{cfg: c}, "acme", p, now); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StagePreparing {
 		t.Errorf("creating = %s", m.Status)
 	}
@@ -175,7 +207,7 @@ func TestMachineStatus(t *testing.T) {
 	if m := machine(running, observed{cfg: c, agentUp: true, interfaces: ifaces}, "acme", &pendingState{deleting: true}, now); m.Status != cloud.StatusDeleting {
 		t.Errorf("deleting = %s", m.Status)
 	}
-	if m := pendingMachine(101, "db", "acme", p); m.ID != "101" || m.Name != "db" || m.Status != cloud.StatusStarting {
+	if m := pendingMachine(101, "acme", p); m.ID != "101" || m.Name != "db" || m.Status != cloud.StatusStarting || m.Busy != "" || m.Image != "debian-13" || m.User != "debian" || m.MemoryMB != 2048 {
 		t.Errorf("pending = %+v", m)
 	}
 }
