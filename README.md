@@ -6,7 +6,7 @@ Engines: OpenNebula and Incus.
 
 ## Status
 
-Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, add and remove extra disks, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
+Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, add and remove extra disks, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, against a provider's OpenNebula 6.10.5 (Ceph, Open vSwitch), and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
 
 ## Try it
 
@@ -84,7 +84,7 @@ For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a 
 
 ## Verifying on OpenNebula 6.10
 
-Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 24.04 VM) as a normal user in a group with a quota, not as `oneadmin`. Providers often run a later 6.10 patch release, which was not tested.
+Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 24.04 VM) as a normal user in a group with a quota, not as `oneadmin`. Also checked on 2026-11-29 against a provider's OpenNebula 6.10.5 (Ceph storage, Open vSwitch networks, a group datastore quota, a template with `USER_INPUTS`), first read-only and then with one machine: create on a private network whose range had leases scattered through it, ssh with the chosen key, stop, start, ssh again and delete. The template's user-input defaults arrived in the guest, and disk space came from the datastore quota. That template doesn't set `REPORT_READY`, so Lodger showed the machine as running about 13 seconds in, while ssh answered only after the image's first boot finished, about 3.5 minutes later.
 
 - [x] the client from OpenNebula 7.4.1 talks to a 6.10 server over XML-RPC
 - [x] `template.instantiate` accepts the extra template as XML
