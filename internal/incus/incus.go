@@ -226,6 +226,12 @@ func (e *Engine) cloudInit(ctx context.Context, inst api.Instance) string {
 
 const cloudInitDeadline = 20 * time.Minute
 
+func (e *Engine) forgetBoot(name string) {
+	e.mu.Lock()
+	delete(e.inits, name)
+	e.mu.Unlock()
+}
+
 func (e *Engine) waitForCloudInit(name string) {
 	defer func() {
 		e.mu.Lock()
@@ -411,6 +417,9 @@ func (e *Engine) power(ctx context.Context, id string, allowed func(cloud.Status
 	e.pending[id] = p
 	e.mu.Unlock()
 
+	if action == "start" {
+		e.forgetBoot(id)
+	}
 	go func() {
 		op, err := e.client.UpdateInstanceState(id, api.InstanceStatePut{Action: action, Timeout: 60}, "")
 		if err == nil {
@@ -661,6 +670,7 @@ func (e *Engine) stopResizeStart(id string, size cloud.Size) error {
 	if err := e.applySize(id, size); err != nil {
 		return fmt.Errorf("Resizing failed, so the machine kept its size and is stopped. Start it when you're ready. %w", err)
 	}
+	e.forgetBoot(id)
 	if err := state("start"); err != nil {
 		return fmt.Errorf("The machine was resized but didn't start again. Start it yourself. %w", err)
 	}

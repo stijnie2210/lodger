@@ -68,8 +68,8 @@ What Lodger does on Incus:
 - **Networks** are the managed networks your project can use. A restricted client can't read a network's config, so Lodger reads its subnet from the network's state. Incus leaves addressing to DHCP, so the number of free addresses is unknown.
 - **Extra disks are custom volumes** in the project's pool: a block volume for a VM, a filesystem mounted at `/mnt/data-N` for a container (on a `dir` pool its size isn't enforced). Removing a disk deletes its volume. They count toward `limits.disk`.
 - **Restore points are instance snapshots.** Restoring needs a stopped machine. Where the server supports `instance_snapshot_disk_only_restore`, Lodger restores only the disk; otherwise Incus restores the whole instance, including its devices, so Lodger only does that when the devices are the same as in the restore point, and never detaches a disk you added since. After such a full restore it puts the machine's CPU and memory limits back to what they were just before, so a restore never quietly changes the machine's size. Custom volumes (extra disks) aren't included. A restricted project blocks snapshots unless the provider sets `restricted.snapshots=allow`; Lodger reads that from the project and says so on the machine page.
-- **Resizing** sets `limits.cpu` and `limits.memory`. A container gets the new size live, without a restart; a running VM is stopped, resized and started again.
-- **Stopping and deleting** stop a running machine gracefully (up to 60 seconds); deleting then removes it. Starting a stopped machine is followed until it has an address again.
+- **Resizing** sets `limits.cpu` and `limits.memory`. A container gets the new size live, without a restart; a running VM is stopped, resized and started again. Checked in the lab: a container went to 2 CPU and 1.5 GB with its uptime running on; a VM restarted and came back with 2 CPU and 1.5 GB.
+- **Stopping and deleting** stop a running machine gracefully (up to 60 seconds); deleting then removes it. Starting a stopped machine (also after a resize) is followed through cloud-init again, so it counts as running only when this boot has finished.
 
 For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a recent systemd (Debian 13, for instance) can hang on `systemd-networkd` because of AppArmor's restriction on unprivileged user namespaces; they never get an IPv4 address. Setting `security.nesting=true` (in a restricted project together with `restricted.containers.nesting=allow`) fixes that. Lodger shows such a machine as booting, not running.
 
@@ -103,6 +103,7 @@ Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 2
 - [x] custom CPU, memory and a bigger first disk (2 CPU, 1.5 GB and 3 GB arrived in the guest, filesystem grown)
 - [x] attaching and detaching a volatile disk as a normal user (appeared as `/dev/vdb`)
 - [x] three simultaneous creates on a network whose first range is MAC-only got three different addresses
+- [x] resize as a normal user: a running VM powered off, resized and resumed (1 to 2 CPU, 1 to 1.5 GB, seen in the guest), and a stopped one resized at once
 - [x] restore points as a normal user: disk snapshots while running (qcow2, about 2 seconds), revert while powered off with the file contents back as they were, and delete; each snapshot counted 512 MB (the root disk) toward `SYSTEM_DISK_SIZE`
 - [x] quota values `-1` (use the default quota) and `-2` (unlimited) are resolved as assumed, and the tightest of user and group wins (tested with a group CPU of `-1` against a default of 5, a group memory of `-2`, and a user limit of 2 machines under a group limit of 6)
 
