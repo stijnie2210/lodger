@@ -34,8 +34,8 @@ Early. The whole flow works against the built-in demo engine and has been run ag
 Download the archive for your system from the [releases](../../releases), unpack it and run the demo:
 
 ```sh
-tar xzf lodger-v0.1.0-darwin-arm64.tar.gz
-cd lodger-v0.1.0-darwin-arm64
+tar xzf lodger-v0.2.0-darwin-arm64.tar.gz
+cd lodger-v0.2.0-darwin-arm64
 ./lodger -demo
 ```
 
