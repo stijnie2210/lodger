@@ -4,6 +4,7 @@ export interface EngineInfo {
   scope: string
   owners: boolean
   readOnly?: boolean
+  import?: 'url' | 'image-server'
 }
 
 export type Reach = 'public' | 'private' | 'none'
@@ -31,6 +32,7 @@ export interface Image {
   problem?: string
   limits: Limits
   savedFrom?: string
+  importedFrom?: string
   sizeMB?: number
   deletable?: boolean
 }

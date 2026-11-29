@@ -6,7 +6,7 @@ import { api, ApiError } from '../api'
 import { memory, routeAhead, size as sizeText } from '../format'
 import RouteLine from '../components/RouteLine.vue'
 import { refreshOffer, shared } from '../state'
-import type { Network, Size, Spec } from '../types'
+import type { Image, Network, Size, Spec } from '../types'
 
 const router = useRouter()
 
@@ -233,6 +233,17 @@ async function submit() {
     busy.value = false
   }
 }
+
+function imageNote(i: Image): string {
+  if (i.importedFrom) {
+    try {
+      return `Imported from ${new URL(i.importedFrom).host}`
+    } catch {
+      return `Imported from ${i.importedFrom.split('/')[0]}`
+    }
+  }
+  return i.description || 'No description'
+}
 </script>
 
 <template>
@@ -301,7 +312,7 @@ async function submit() {
               <span class="option-text">
                 <span class="option-name">{{ i.name }}</span>
                 <span class="small">{{ kindText(i.kind) }}</span>
-                <span class="muted small">{{ i.description || 'No description' }}</span>
+                <span class="muted small">{{ imageNote(i) }}</span>
                 <span v-if="i.usable" class="muted small">Log in as <span class="mono">{{ i.user || 'root' }}</span></span>
                 <span v-else :id="`image-${i.id}-why`" class="why small">{{ i.problem }}</span>
               </span>
