@@ -2,6 +2,7 @@ package incus
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -196,7 +197,7 @@ func limit(r api.ProjectStateResource, scale int64) cloud.Limit {
 
 func quota(state *api.ProjectState) cloud.Quota {
 	unlimited := cloud.Limit{Unlimited: true}
-	q := cloud.Quota{CPU: unlimited, MemoryMB: unlimited, VMs: unlimited}
+	q := cloud.Quota{CPU: unlimited, MemoryMB: unlimited, VMs: unlimited, DiskMB: unlimited}
 	if state == nil {
 		return q
 	}
@@ -208,6 +209,9 @@ func quota(state *api.ProjectState) cloud.Quota {
 	}
 	if r, ok := state.Resources["instances"]; ok {
 		q.VMs = limit(r, 1)
+	}
+	if r, ok := state.Resources["disk"]; ok {
+		q.DiskMB = limit(r, 1<<20)
 	}
 	return q
 }
@@ -278,6 +282,7 @@ type pendingState struct {
 	deleting  bool
 	stopping  bool
 	starting  bool
+	disking   bool
 	createErr string
 	actionErr string
 }
@@ -428,9 +433,61 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 	if p != nil && p.actionErr != "" {
 		m.Problem = p.actionErr
 	}
+	if p != nil && p.disking {
+		m.Busy = "Changing a disk"
+	}
+	m.Disks = disksOf(inst.Instance)
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	m.Access = cloud.AccessFor(m)
 	return m
+}
+
+const diskKeyPrefix = "user.lodger.disk."
+
+func isDataDisk(name string, d map[string]string) bool {
+	return strings.HasPrefix(name, "data-") && d["type"] == "disk" && d["source"] != "" && d["path"] != "/"
+}
+
+func disksOf(inst api.Instance) []cloud.Disk {
+	root := cloud.Disk{ID: "root", Name: "Root disk", Root: true, SizeMB: parseMemoryMB(inst.ExpandedDevices["root"]["size"])}
+	if inst.Type == typeVM {
+		root.Device = "/dev/sda"
+	} else {
+		root.Device = "/"
+	}
+	out := []cloud.Disk{root}
+	names := make([]string, 0, len(inst.Devices))
+	for name, d := range inst.Devices {
+		if isDataDisk(name, d) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		d := inst.Devices[name]
+		disk := cloud.Disk{ID: name, Name: name, Removable: true}
+		disk.SizeMB, _ = strconv.Atoi(inst.Config[diskKeyPrefix+name])
+		if inst.Type == typeVM {
+			disk.Device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_" + name
+			disk.Note = "Empty and not formatted yet."
+		} else {
+			disk.Device = d["path"]
+			if inst.Config[diskKeyPrefix+name+".enforced"] == "false" {
+				disk.Note = "Mounted as a folder; this storage can't enforce its size."
+			}
+		}
+		out = append(out, disk)
+	}
+	return out
+}
+
+func nextDataDisk(inst api.Instance) string {
+	for n := 1; ; n++ {
+		name := fmt.Sprintf("data-%d", n)
+		if _, taken := inst.Devices[name]; !taken {
+			return name
+		}
+	}
 }
 
 func hasGlobalAddress(addrs []cloud.Address) bool {

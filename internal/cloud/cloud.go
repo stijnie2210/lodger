@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound     = errors.New("not found")
+	ErrDiskNotFound = errors.New("disk not found")
+)
 
 type EngineInfo struct {
 	Name      string `json:"name"`

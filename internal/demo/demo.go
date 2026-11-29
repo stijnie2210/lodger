@@ -315,13 +315,16 @@ func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 	if err := cloud.CanChangeDisks(e.view(en).Status); err != nil {
 		return err
 	}
+	if diskID == "0" {
+		return cloud.StateError{Message: "Only extra data disks can be removed, not the root disk."}
+	}
 	for i, d := range en.disks {
 		if d.ID == diskID {
 			en.disks = append(en.disks[:i], en.disks[i+1:]...)
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: disk %s", cloud.ErrNotFound, diskID)
+	return fmt.Errorf("%w: %s", cloud.ErrDiskNotFound, diskID)
 }
 
 func (e *Engine) Delete(ctx context.Context, id string) error {

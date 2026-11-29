@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -437,9 +438,119 @@ func (e *Engine) remove(id string, running bool) error {
 }
 
 func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
-	return cloud.StateError{Message: "Extra disks aren't supported on this cloud yet."}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanChangeDisksOf(m); err != nil {
+		return err
+	}
+	state, err := e.client.GetProjectState(e.project)
+	if err != nil {
+		return fmt.Errorf("reading project %s: %w", e.project, err)
+	}
+	if err := cloud.ValidateDisk(sizeGB, quota(state)); err != nil {
+		return err
+	}
+	st := e.storage()
+	if st.pool == "" {
+		return cloud.StateError{Message: "Lodger can't see which storage your project uses, so it can't add a disk."}
+	}
+	inst, etag, err := e.client.GetInstance(id)
+	if err != nil {
+		return err
+	}
+	name := nextDataDisk(*inst)
+	volume := inst.Name + "-" + name
+	contentType, enforced := "filesystem", st.driver != "dir"
+	if inst.Type == typeVM {
+		contentType, enforced = "block", true
+	}
+	cfg := map[string]string{}
+	if enforced {
+		cfg["size"] = strconv.Itoa(sizeGB*1024) + "MiB"
+	}
+	if err := e.client.CreateStoragePoolVolume(st.pool, api.StorageVolumesPost{
+		Name:             volume,
+		Type:             "custom",
+		ContentType:      contentType,
+		StorageVolumePut: api.StorageVolumePut{Config: cfg, Description: "Extra disk for " + inst.Name + ", made by Lodger"},
+	}); err != nil {
+		return fmt.Errorf("creating the disk: %w", err)
+	}
+
+	put := inst.Writable()
+	device := map[string]string{"type": "disk", "pool": st.pool, "source": volume}
+	if inst.Type != typeVM {
+		device["path"] = "/mnt/" + name
+	}
+	put.Devices[name] = device
+	put.Config[diskKeyPrefix+name] = strconv.Itoa(sizeGB * 1024)
+	if !enforced {
+		put.Config[diskKeyPrefix+name+".enforced"] = "false"
+	}
+	if err := e.updateInstance(id, put, etag); err != nil {
+		e.client.DeleteStoragePoolVolume(st.pool, "custom", volume)
+		return fmt.Errorf("attaching the disk: %w", err)
+	}
+	return nil
 }
 
 func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
-	return cloud.StateError{Message: "Extra disks aren't supported on this cloud yet."}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanChangeDisksOf(m); err != nil {
+		return err
+	}
+	inst, etag, err := e.client.GetInstance(id)
+	if err != nil {
+		return err
+	}
+	if diskID == "root" {
+		return cloud.StateError{Message: "Only extra data disks can be removed, not the root disk."}
+	}
+	d, ok := inst.Devices[diskID]
+	if !ok {
+		return fmt.Errorf("%w: %s", cloud.ErrDiskNotFound, diskID)
+	}
+	if !isDataDisk(diskID, d) {
+		return cloud.StateError{Message: "Only extra data disks can be removed, not the root disk."}
+	}
+	put := inst.Writable()
+	delete(put.Devices, diskID)
+	delete(put.Config, diskKeyPrefix+diskID)
+	delete(put.Config, diskKeyPrefix+diskID+".enforced")
+	if err := e.updateInstance(id, put, etag); err != nil {
+		return fmt.Errorf("detaching the disk: %w", err)
+	}
+	if err := e.client.DeleteStoragePoolVolume(d["pool"], "custom", d["source"]); err != nil {
+		return fmt.Errorf("the disk is detached, but deleting it failed: %w", err)
+	}
+	return nil
+}
+
+func (e *Engine) updateInstance(id string, put api.InstancePut, etag string) error {
+	e.mu.Lock()
+	p, had := e.pending[id]
+	if !had {
+		p = &pendingState{since: time.Now()}
+		e.pending[id] = p
+	}
+	p.disking = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		p.disking = false
+		if !had && !p.busy() && p.actionErr == "" && p.createErr == "" {
+			delete(e.pending, id)
+		}
+		e.mu.Unlock()
+	}()
+	op, err := e.client.UpdateInstance(id, put, etag)
+	if err != nil {
+		return err
+	}
+	return op.Wait()
 }

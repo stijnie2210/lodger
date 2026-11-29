@@ -207,7 +207,8 @@ func TestDisks(t *testing.T) {
 	if err := e.AddDisk(ctx, id, 190); !errors.As(err, &verr) {
 		t.Errorf("over the disk quota: %v", err)
 	}
-	if err := e.RemoveDisk(ctx, id, "0"); !errors.Is(err, cloud.ErrNotFound) {
+	var serr cloud.StateError
+	if err := e.RemoveDisk(ctx, id, "0"); !errors.As(err, &serr) {
 		t.Errorf("the root disk can't be removed: %v", err)
 	}
 	if err := e.RemoveDisk(ctx, id, m.Disks[1].ID); err != nil {

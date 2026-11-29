@@ -150,6 +150,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, serr.Message, "")
 	case errors.As(err, &verr):
 		writeError(w, http.StatusUnprocessableEntity, verr.Message, verr.Field)
+	case errors.Is(err, cloud.ErrDiskNotFound):
+		writeError(w, http.StatusNotFound, "That disk doesn't exist (anymore).", "")
 	case errors.Is(err, cloud.ErrNotFound):
 		writeError(w, http.StatusNotFound, "That machine doesn't exist (anymore).", "")
 	default:

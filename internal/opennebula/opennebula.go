@@ -386,5 +386,5 @@ func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: disk %s", cloud.ErrNotFound, diskID)
+	return fmt.Errorf("%w: %s", cloud.ErrDiskNotFound, diskID)
 }

@@ -194,7 +194,10 @@ func TestDiskEndpoints(t *testing.T) {
 	if rec := do(h, "DELETE", "/api/machines/"+id+"/disks/"+m.Disks[1].ID, "", nil); rec.Code != http.StatusAccepted {
 		t.Errorf("remove: %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(h, "DELETE", "/api/machines/"+id+"/disks/99", "", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("missing disk: %d", rec.Code)
+	if rec := do(h, "DELETE", "/api/machines/"+id+"/disks/99", "", nil); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "disk") {
+		t.Errorf("missing disk: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "DELETE", "/api/machines/"+id+"/disks/0", "", nil); rec.Code != http.StatusConflict {
+		t.Errorf("root disk: %d %s", rec.Code, rec.Body)
 	}
 }

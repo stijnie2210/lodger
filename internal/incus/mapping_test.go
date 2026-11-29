@@ -353,3 +353,51 @@ func TestMachineDisk(t *testing.T) {
 		t.Errorf("disk: %d", m.DiskMB)
 	}
 }
+
+func TestDisksOf(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	inst.ExpandedDevices["root"]["size"] = "15GiB"
+	inst.Devices["data-1"] = map[string]string{"type": "disk", "pool": "default", "source": "web-2-data-1"}
+	inst.Devices["data-2"] = map[string]string{"type": "disk", "pool": "default", "source": "web-2-data-2"}
+	inst.Devices["shared"] = map[string]string{"type": "disk", "pool": "default", "source": "team", "path": "/srv"}
+	inst.Config[diskKeyPrefix+"data-1"] = "2048"
+	inst.Config[diskKeyPrefix+"data-2"] = "4096"
+	ds := disksOf(inst.Instance)
+	if len(ds) != 3 {
+		t.Fatalf("root and two data disks, not someone else's volume: %+v", ds)
+	}
+	if !ds[0].Root || ds[0].SizeMB != 15360 || ds[0].Removable {
+		t.Errorf("root: %+v", ds[0])
+	}
+	if ds[1].ID != "data-1" || ds[1].SizeMB != 2048 || !ds[1].Removable || !strings.HasSuffix(ds[1].Device, "incus_data-1") {
+		t.Errorf("data-1: %+v", ds[1])
+	}
+	if next := nextDataDisk(inst.Instance); next != "data-3" {
+		t.Errorf("next: %s", next)
+	}
+
+	ct := inst
+	ct.Type = "container"
+	ct.Devices = map[string]map[string]string{"data-1": {"type": "disk", "pool": "default", "source": "c-data-1", "path": "/mnt/data-1"}}
+	ct.Config = map[string]string{diskKeyPrefix + "data-1": "1024", diskKeyPrefix + "data-1.enforced": "false"}
+	cds := disksOf(ct.Instance)
+	if cds[1].Device != "/mnt/data-1" || !strings.Contains(cds[1].Note, "can't enforce") {
+		t.Errorf("container disk: %+v", cds[1])
+	}
+}
+
+func TestDiskQuotaAndBusy(t *testing.T) {
+	q := quota(&api.ProjectState{Resources: map[string]api.ProjectStateResource{"disk": {Limit: 50 << 30, Usage: 10 << 30}}})
+	if q.DiskMB.Unlimited || q.DiskMB.Max != 51200 || q.DiskMB.Used != 10240 {
+		t.Errorf("disk quota: %+v", q.DiskMB)
+	}
+	if u := quota(&api.ProjectState{}); !u.DiskMB.Unlimited {
+		t.Errorf("no disk limit: %+v", u.DiskMB)
+	}
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	if m := machine(inst, "acme", &pendingState{since: time.Now(), disking: true}, initDone); m.Busy == "" || m.Status != cloud.StatusRunning {
+		t.Errorf("busy: %s %q", m.Status, m.Busy)
+	}
+}
