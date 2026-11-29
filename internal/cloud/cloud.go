@@ -10,6 +10,7 @@ var (
 	ErrNotFound             = errors.New("not found")
 	ErrDiskNotFound         = errors.New("disk not found")
 	ErrRestorePointNotFound = errors.New("restore point not found")
+	ErrImageNotFound        = errors.New("image not found")
 )
 
 type EngineInfo struct {
@@ -35,6 +36,8 @@ type Engine interface {
 	Restore(ctx context.Context, id, restorePointID string) error
 	DeleteRestorePoint(ctx context.Context, id, restorePointID string) error
 	Resize(ctx context.Context, id string, cpu, memoryMB int) error
+	SaveImage(ctx context.Context, id, name string) error
+	DeleteImage(ctx context.Context, imageID string) error
 }
 
 type Offer struct {
@@ -56,6 +59,9 @@ type Image struct {
 	Usable      bool   `json:"usable"`
 	Problem     string `json:"problem,omitempty"`
 	Limits      Limits `json:"limits"`
+	SavedFrom   string `json:"savedFrom,omitempty"`
+	SizeMB      int    `json:"sizeMB,omitempty"`
+	Deletable   bool   `json:"deletable,omitempty"`
 }
 
 type Limits struct {

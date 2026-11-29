@@ -55,6 +55,8 @@ func kindOf(t string) cloud.Kind {
 	return cloud.KindContainer
 }
 
+const savedFromProperty = "lodger.saved-from"
+
 func imageName(img api.Image) string {
 	if len(img.Aliases) > 0 {
 		return img.Aliases[0].Name
@@ -110,6 +112,11 @@ func images(list []api.Image, st storage) []cloud.Image {
 		}
 		if !i.Usable {
 			i.Problem = "This image has no cloud-init, so Lodger can't put your SSH key on it. Use a cloud variant of it."
+		}
+		if from := img.Properties[savedFromProperty]; from != "" {
+			i.SavedFrom = from
+			i.Deletable = true
+			i.SizeMB = int(img.Size / (1 << 20))
 		}
 		out = append(out, i)
 	}

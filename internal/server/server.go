@@ -33,6 +33,8 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 	mux.HandleFunc("POST /api/machines/{id}/disks", s.addDisk)
 	mux.HandleFunc("DELETE /api/machines/{id}/disks/{disk}", s.removeDisk)
 	mux.HandleFunc("POST /api/machines/{id}/resize", s.resize)
+	mux.HandleFunc("POST /api/machines/{id}/image", s.saveImage)
+	mux.HandleFunc("DELETE /api/images/{image}", s.deleteImage)
 	mux.HandleFunc("POST /api/machines/{id}/restore-points", s.saveRestorePoint)
 	mux.HandleFunc("POST /api/machines/{id}/restore-points/{rp}/restore", s.restore)
 	mux.HandleFunc("DELETE /api/machines/{id}/restore-points/{rp}", s.deleteRestorePoint)
@@ -146,6 +148,35 @@ func (s *Server) removeDisk(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+func (s *Server) saveImage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Send the image's name as name, or an empty name.", "")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.engine.SaveImage(r.Context(), id, strings.TrimSpace(body.Name)); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("machine saved as image", "id", id)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("image")
+	if err := s.engine.DeleteImage(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("image deleted", "image", id)
+	w.WriteHeader(http.StatusAccepted)
+}
+
 func (s *Server) resize(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		CPU      int `json:"cpu"`
@@ -213,6 +244,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, serr.Message, "")
 	case errors.As(err, &verr):
 		writeError(w, http.StatusUnprocessableEntity, verr.Message, verr.Field)
+	case errors.Is(err, cloud.ErrImageNotFound):
+		writeError(w, http.StatusNotFound, "That image doesn't exist (anymore).", "")
 	case errors.Is(err, cloud.ErrRestorePointNotFound):
 		writeError(w, http.StatusNotFound, "That restore point doesn't exist (anymore).", "")
 	case errors.Is(err, cloud.ErrDiskNotFound):

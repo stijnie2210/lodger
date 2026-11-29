@@ -323,3 +323,48 @@ func TestResize(t *testing.T) {
 		t.Errorf("running again: %s %q", m.Status, m.Busy)
 	}
 }
+
+func TestSaveImage(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 29, 17, 0, 0, 0, time.UTC)}
+	e := New(t.TempDir(), c.now)
+	ms, _ := e.Machines(ctx, false)
+	var id string
+	for _, m := range ms {
+		if m.Name == "web-1" {
+			id = m.ID
+		}
+	}
+	var serr cloud.StateError
+	if err := e.SaveImage(ctx, id, ""); !errors.As(err, &serr) {
+		t.Errorf("a running machine must be stopped first: %v", err)
+	}
+	e.Stop(ctx, id)
+	c.advance(4 * time.Second)
+	if err := e.SaveImage(ctx, id, "web-golden"); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := e.Offer(ctx)
+	saved := o.Images[len(o.Images)-1]
+	if saved.Name != "web-golden" || saved.SavedFrom != "web-1" || !saved.Deletable || !saved.Usable || saved.CPU != 2 {
+		t.Errorf("saved image: %+v", saved)
+	}
+	c.advance(4 * time.Second)
+	m, err := e.Create(ctx, cloud.Spec{Name: "web-2", ImageID: saved.ID, SizeID: "m", NetworkID: "12", KeyID: o.Keys[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Image != "web-golden" {
+		t.Errorf("made from the saved image: %q", m.Image)
+	}
+	if err := e.DeleteImage(ctx, saved.ID); !errors.As(err, &serr) {
+		t.Errorf("an image in use can't be deleted: %v", err)
+	}
+	if err := e.DeleteImage(ctx, "1"); !errors.As(err, &serr) {
+		t.Errorf("a provider's image can't be deleted: %v", err)
+	}
+	e.Delete(ctx, m.ID)
+	if err := e.DeleteImage(ctx, saved.ID); err != nil {
+		t.Errorf("unused now: %v", err)
+	}
+}

@@ -44,6 +44,10 @@ func (readOnly) SaveRestorePoint(context.Context, string, string) error {
 
 func (readOnly) Resize(context.Context, string, int, int) error { return StateError{readOnlyMessage} }
 
+func (readOnly) SaveImage(context.Context, string, string) error { return StateError{readOnlyMessage} }
+
+func (readOnly) DeleteImage(context.Context, string) error { return StateError{readOnlyMessage} }
+
 func (readOnly) Restore(context.Context, string, string) error { return StateError{readOnlyMessage} }
 
 func (readOnly) DeleteRestorePoint(context.Context, string, string) error {

@@ -201,7 +201,7 @@ func TestExtraTemplate(t *testing.T) {
 func TestImages(t *testing.T) {
 	var base tmpl.Template
 	load(t, "template.xml", &base)
-	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{base}}, map[int]diskImage{77: {sizeMB: 2252}})
+	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{base}}, map[int]diskImage{77: {sizeMB: 2252}}, "tenant")
 	if len(imgs) != 1 || imgs[0].ID != "210" || imgs[0].User != "ubuntu" || imgs[0].CPU != 1 || imgs[0].MemoryMB != 2048 {
 		t.Errorf("%+v", imgs)
 	}
@@ -549,5 +549,50 @@ func TestRestorePointsAndSnapshotStates(t *testing.T) {
 		if got := busy(lcm); got != want.busy {
 			t.Errorf("busy(%s) = %q, want %q", lcm, got, want.busy)
 		}
+	}
+}
+
+func TestSavedTemplate(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+	out := savedTemplate(&base.Template, "web-golden", "web-1", 91, 2, 1536)
+	var parsed dyn.Template
+	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("not valid XML: %v\n%s", err, out)
+	}
+	for k, want := range map[string]string{"NAME": "web-golden", "CPU": "2", "VCPU": "2", "MEMORY": "1536", "DESCRIPTION": "Saved from web-1", savedFromKey: "web-1"} {
+		if got, _ := parsed.GetStr(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if n := strings.Count(out, "<CPU>"); n != 1 {
+		t.Errorf("CPU appears %d times", n)
+	}
+	disks := parsed.GetVectors("DISK")
+	if len(disks) != 1 {
+		t.Fatalf("disks: %s", out)
+	}
+	if id, _ := disks[0].GetStr("IMAGE_ID"); id != "91" {
+		t.Errorf("the disk points at the saved image: %q", id)
+	}
+	if got, _ := parsed.GetStrFromVec("CONTEXT", "START_SCRIPT"); !strings.Contains(got, `echo "hello" > /tmp/x`) || !strings.Contains(got, "<done>") {
+		t.Errorf("the context is copied with its special characters intact: %q", got)
+	}
+	if got, _ := parsed.GetStrFromVec("USER_INPUTS", "VENDOR_ACCESS"); !strings.HasPrefix(got, "O|boolean") {
+		t.Errorf("user inputs are kept: %q", got)
+	}
+
+	var saved tmpl.Template
+	saved.ID, saved.Name, saved.UName = 300, "web-golden", "tenant"
+	if err := xml.Unmarshal([]byte(out), &saved.Template); err != nil {
+		t.Fatal(err)
+	}
+	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{saved}}, map[int]diskImage{91: {sizeMB: 10240, state: "LOCKED"}}, "tenant")
+	if imgs[0].SavedFrom != "web-1" || !imgs[0].Deletable || imgs[0].SizeMB != 10240 || imgs[0].Usable {
+		t.Errorf("a saved image that is still being copied: %+v", imgs[0])
+	}
+	imgs = images(&tmpl.Pool{Templates: []tmpl.Template{saved}}, map[int]diskImage{91: {sizeMB: 10240, state: "READY"}}, "someone-else")
+	if imgs[0].Deletable || !imgs[0].Usable {
+		t.Errorf("someone else's saved image is usable but not deletable here: %+v", imgs[0])
 	}
 }

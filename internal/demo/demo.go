@@ -38,6 +38,8 @@ type Engine struct {
 	nextID   int
 	nextIP   int
 	machines map[string]*entry
+	saved    []cloud.Image
+	nextImg  int
 }
 
 var images = []cloud.Image{
@@ -94,7 +96,7 @@ func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
 
 func (e *Engine) add(spec cloud.Spec) *entry {
 	img := images[0]
-	for _, i := range images {
+	for _, i := range append(slices.Clone(images), e.saved...) {
 		if i.ID == spec.ImageID {
 			img = i
 		}
@@ -214,6 +216,9 @@ func (e *Engine) quota() cloud.Quota {
 		}
 		q.DiskMB.Used += float64(len(en.points) * en.machine.DiskMB)
 	}
+	for _, img := range e.saved {
+		q.DiskMB.Used += float64(img.SizeMB)
+	}
 	return q
 }
 
@@ -224,7 +229,7 @@ func (e *Engine) offer() cloud.Offer {
 		keys = demoKey
 	}
 	return cloud.Offer{
-		Images:   slices.Clone(images),
+		Images:   append(slices.Clone(images), e.saved...),
 		Sizes:    cloud.Sizes(q),
 		Networks: slices.Clone(networks),
 		Keys:     keys,
@@ -363,6 +368,60 @@ func (e *Engine) Resize(ctx context.Context, id string, cpu, memoryMB int) error
 		en.stopAt = e.now()
 		en.startAt = e.now().Add(3 * time.Second)
 		en.busyUntil, en.busyWith = e.now().Add(7*time.Second), "Resizing"
+	}
+	return nil
+}
+
+func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	m := e.view(en)
+	if err := cloud.CanSaveImage(m, e.quota()); err != nil {
+		return err
+	}
+	name, err := cloud.SavedImageName(name, m, e.now())
+	if err != nil {
+		return err
+	}
+	src := cloud.ImageByID(e.offer(), en.imageID)
+	e.nextImg++
+	e.saved = append(e.saved, cloud.Image{
+		ID:          fmt.Sprintf("saved-%d", e.nextImg),
+		Name:        name,
+		Description: "Saved from " + m.Name,
+		User:        src.User,
+		CPU:         m.CPU,
+		MemoryMB:    m.MemoryMB,
+		Kind:        src.Kind,
+		Usable:      true,
+		Limits:      src.Limits,
+		SavedFrom:   m.Name,
+		SizeMB:      cloud.RootDiskMB(m),
+		Deletable:   true,
+	})
+	en.busyUntil, en.busyWith = e.now().Add(3*time.Second), "Saving an image"
+	return nil
+}
+
+func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, err := cloud.SavedImageFor(e.offer(), imageID); err != nil {
+		return err
+	}
+	for _, en := range e.machines {
+		if en.imageID == imageID && en.deletedAt.IsZero() {
+			return cloud.StateError{Message: "Machines made from this image still use it, such as " + en.machine.Name + ". Delete them first."}
+		}
+	}
+	for i, img := range e.saved {
+		if img.ID == imageID {
+			e.saved = append(e.saved[:i], e.saved[i+1:]...)
+		}
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/image"
 	"log/slog"
 	"net/http"
 	"os"
@@ -118,7 +119,7 @@ func (e *Engine) snapshot(ctx context.Context) (snapshot, error) {
 	}
 
 	s := snapshot{plans: map[string]netPlan{}}
-	s.offer.Images = images(tpls, e.diskImages(ctx, tpls))
+	s.offer.Images = images(tpls, e.diskImages(ctx, tpls), e.user)
 	for _, v := range vnets.VirtualNetworks {
 		if len(v.ARs) == 0 {
 			if full, err := e.ctrl.VirtualNetwork(v.ID).InfoContext(ctx, false); err == nil {
@@ -153,7 +154,11 @@ func (e *Engine) diskImages(ctx context.Context, tpls *tmpl.Pool) map[int]diskIm
 		if err != nil {
 			continue
 		}
-		out[id] = diskImage{sizeMB: img.Size, persistent: img.Persistent != nil && *img.Persistent == 1}
+		state := ""
+		if st, err := img.State(); err == nil {
+			state = st.String()
+		}
+		out[id] = diskImage{sizeMB: img.Size, persistent: img.Persistent != nil && *img.Persistent == 1, state: state}
 	}
 	return out
 }
@@ -558,6 +563,122 @@ func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
 	n, _ := parseID(id)
 	if err := e.ctrl.VM(n).DiskAttachContext(ctx, volatileDisk(sizeGB)); err != nil {
 		return fmt.Errorf("adding a disk to machine %s: %w", id, err)
+	}
+	return nil
+}
+
+func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanSaveImage(m, offer.Quota); err != nil {
+		return err
+	}
+	name, err = cloud.SavedImageName(name, m, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, img := range offer.Images {
+		if img.Name == name {
+			return cloud.ValidationError{Field: "name", Message: "There's already an image with that name."}
+		}
+	}
+	tid, err := strconv.Atoi(m.ImageID)
+	if err != nil {
+		return cloud.StateError{Message: "Lodger doesn't know which template this machine was made from, so it can't save it."}
+	}
+	orig, err := e.ctrl.Template(tid).InfoContext(ctx, false, false)
+	if err != nil {
+		return cloud.StateError{Message: "The template this machine was made from is gone, so Lodger can't save it as a new image."}
+	}
+	disk, err := e.rootDisk(m)
+	if err != nil {
+		return err
+	}
+	n, _ := parseID(id)
+	imageID, err := e.ctrl.VM(n).Disk(disk).SaveasContext(ctx, name, "", -1)
+	if err != nil {
+		return fmt.Errorf("saving the disk of machine %s: %w", id, err)
+	}
+	if _, err := e.ctrl.Templates().CreateContext(ctx, savedTemplate(&orig.Template, name, m.Name, imageID, m.CPU, m.MemoryMB)); err != nil {
+		go e.dropImage(imageID)
+		return fmt.Errorf("making a template for the saved image: %w", err)
+	}
+	go e.settleImage(imageID)
+	return nil
+}
+
+func (e *Engine) waitForImage(ctx context.Context, imageID int) (*image.Image, error) {
+	for ctx.Err() == nil {
+		img, err := e.ctrl.Image(imageID).InfoContext(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		if st, err := img.State(); err == nil && st != image.Locked && st != image.Init {
+			return img, nil
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return nil, ctx.Err()
+}
+
+func (e *Engine) settleImage(imageID int) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	img, err := e.waitForImage(ctx, imageID)
+	if err != nil {
+		slog.Warn("couldn't follow the saved image", "image", imageID, "err", err)
+		return
+	}
+	if img.Persistent != nil && *img.Persistent == 1 {
+		if err := e.ctrl.Image(imageID).PersistentContext(ctx, false); err != nil {
+			slog.Warn("couldn't make the saved image non-persistent", "image", imageID, "err", err)
+		}
+	}
+}
+
+func (e *Engine) dropImage(imageID int) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	if _, err := e.waitForImage(ctx, imageID); err == nil {
+		if err := e.ctrl.Image(imageID).DeleteContext(ctx); err != nil {
+			slog.Warn("couldn't delete the saved disk after a failed save", "image", imageID, "err", err)
+		}
+	}
+}
+
+func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.SavedImageFor(offer, imageID); err != nil {
+		return err
+	}
+	tid, _ := strconv.Atoi(imageID)
+	t, err := e.ctrl.Template(tid).InfoContext(ctx, false, false)
+	if err != nil {
+		return fmt.Errorf("%w: %s", cloud.ErrImageNotFound, imageID)
+	}
+	diskID, hasDisk := firstDiskImage(&t.Template)
+	if hasDisk {
+		img, err := e.ctrl.Image(diskID).InfoContext(ctx, false)
+		if err == nil && img.RunningVMs > 0 {
+			return cloud.StateError{Message: fmt.Sprintf("%d machine(s) made from this image still use its disk. Delete them first.", img.RunningVMs)}
+		}
+	}
+	if err := e.ctrl.Template(tid).DeleteContext(ctx); err != nil {
+		return fmt.Errorf("deleting image %s: %w", imageID, err)
+	}
+	if hasDisk {
+		if err := e.ctrl.Image(diskID).DeleteContext(ctx); err != nil {
+			return fmt.Errorf("the image is gone, but its disk couldn't be deleted: %w", err)
+		}
 	}
 	return nil
 }

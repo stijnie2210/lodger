@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -668,6 +669,92 @@ func (e *Engine) Resize(ctx context.Context, id string, cpu, memoryMB int) error
 			delete(e.pending, id)
 		}
 	}()
+	return nil
+}
+
+func (e *Engine) background(id, task string, run func() error) error {
+	e.mu.Lock()
+	p, had := e.pending[id]
+	if had && p.busy() {
+		e.mu.Unlock()
+		return cloud.StateError{Message: "This machine is busy with something else. Try again in a moment."}
+	}
+	if !had {
+		p = &pendingState{since: time.Now()}
+		e.pending[id] = p
+	}
+	p.task, p.actionErr = task, ""
+	e.mu.Unlock()
+	go func() {
+		err := run()
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		p.task = ""
+		if err != nil {
+			e.log.Error(strings.ToLower(task)+" failed", "name", id, "err", err)
+			p.actionErr = err.Error()
+			return
+		}
+		if !p.busy() && !p.disking && p.createErr == "" {
+			delete(e.pending, id)
+		}
+	}()
+	return nil
+}
+
+func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanSaveImage(m, offer.Quota); err != nil {
+		return err
+	}
+	name, err = cloud.SavedImageName(name, m, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, img := range offer.Images {
+		if img.Name == name {
+			return cloud.ValidationError{Field: "name", Message: "There's already an image with that name."}
+		}
+	}
+	post := api.ImagesPost{
+		Source:   &api.ImagesPostSource{Type: "instance", Name: id},
+		ImagePut: api.ImagePut{Properties: map[string]string{"description": "Saved from " + m.Name, savedFromProperty: m.Name}},
+		Aliases:  []api.ImageAlias{{Name: name, Description: "Saved from " + m.Name}},
+	}
+	return e.background(id, "Saving an image", func() error {
+		op, err := e.client.CreateImage(post, nil)
+		if err == nil {
+			err = op.Wait()
+		}
+		if err != nil {
+			return fmt.Errorf("Saving the image failed: %w", err)
+		}
+		return nil
+	})
+}
+
+func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.SavedImageFor(offer, imageID); err != nil {
+		return err
+	}
+	op, err := e.client.DeleteImage(imageID)
+	if err == nil {
+		err = op.Wait()
+	}
+	if err != nil {
+		return fmt.Errorf("deleting image %s: %w", imageID, err)
+	}
 	return nil
 }
 

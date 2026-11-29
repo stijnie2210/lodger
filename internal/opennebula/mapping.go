@@ -23,13 +23,16 @@ import (
 type diskImage struct {
 	sizeMB     int
 	persistent bool
+	state      string
 }
 
-func images(pool *tmpl.Pool, disks map[int]diskImage) []cloud.Image {
+const savedFromKey = "LODGER_SAVED_FROM"
+
+func images(pool *tmpl.Pool, disks map[int]diskImage, user string) []cloud.Image {
 	out := make([]cloud.Image, 0, len(pool.Templates))
 	for _, t := range pool.Templates {
 		desc, _ := t.Template.GetStr("DESCRIPTION")
-		out = append(out, cloud.Image{
+		img := cloud.Image{
 			ID:          strconv.Itoa(t.ID),
 			Name:        t.Name,
 			Description: desc,
@@ -39,10 +42,71 @@ func images(pool *tmpl.Pool, disks map[int]diskImage) []cloud.Image {
 			Kind:        cloud.KindVM,
 			Usable:      true,
 			Limits:      limits(&t.Template, disks),
-		})
+		}
+		if from, err := t.Template.GetStr(savedFromKey); err == nil && from != "" {
+			img.SavedFrom = from
+			img.Deletable = t.UName == user
+			if id, ok := firstDiskImage(&t.Template); ok {
+				d := disks[id]
+				img.SizeMB = d.sizeMB
+				switch d.state {
+				case "LOCKED", "INIT":
+					img.Usable, img.Problem = false, "Still being saved. It can be used once its disk is copied."
+				case "ERROR":
+					img.Usable, img.Problem = false, "Saving this image failed. Delete it and save the machine again."
+				}
+			}
+		}
+		out = append(out, img)
 	}
 	return out
 }
+
+func savedTemplate(orig *vm.Template, name, from string, imageID, cpu, memoryMB int) string {
+	skip := map[string]bool{"NAME": true, "CPU": true, "VCPU": true, "MEMORY": true, "DESCRIPTION": true, savedFromKey: true}
+	root := element{key: "TEMPLATE", children: []element{
+		{key: "NAME", value: name},
+		{key: "CPU", value: strconv.Itoa(cpu)},
+		{key: "VCPU", value: strconv.Itoa(cpu)},
+		{key: "MEMORY", value: strconv.Itoa(memoryMB)},
+		{key: "DESCRIPTION", value: "Saved from " + from},
+		{key: savedFromKey, value: from},
+	}}
+	firstDisk := true
+	for _, el := range orig.Elements {
+		key := strings.ToUpper(el.Key())
+		if skip[key] || !validKey(key) {
+			continue
+		}
+		switch v := el.(type) {
+		case *dyn.Pair:
+			root.children = append(root.children, element{key: key, value: v.Value})
+		case *dyn.Vector:
+			vec := element{key: key}
+			isRoot := key == "DISK" && firstDisk
+			if isRoot {
+				firstDisk = false
+				vec.children = append(vec.children, element{key: "IMAGE_ID", value: strconv.Itoa(imageID)})
+			}
+			for _, p := range v.Pairs {
+				k := strings.ToUpper(p.Key())
+				if !validKey(k) || isRoot && imageKeys[k] {
+					continue
+				}
+				vec.children = append(vec.children, element{key: k, value: p.Value})
+			}
+			if vec.children == nil {
+				vec.children = []element{}
+			}
+			root.children = append(root.children, vec)
+		}
+	}
+	var b strings.Builder
+	writeElement(&b, root)
+	return b.String()
+}
+
+var imageKeys = map[string]bool{"IMAGE": true, "IMAGE_ID": true, "IMAGE_UNAME": true, "IMAGE_UID": true, "SIZE": true}
 
 func firstDiskImage(t *vm.Template) (int, bool) {
 	for _, d := range t.GetDisks() {
@@ -358,6 +422,8 @@ func disks(t *vm.Template) []cloud.Disk {
 
 func busy(lcm string) string {
 	switch {
+	case strings.HasPrefix(lcm, "HOTPLUG_SAVEAS"):
+		return "Saving an image"
 	case strings.HasPrefix(lcm, "HOTPLUG"):
 		return "Changing a disk"
 	case strings.HasPrefix(lcm, "DISK_SNAPSHOT_REVERT"):
