@@ -79,6 +79,8 @@ For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a 
 - **Extra disks are volatile disks** (`TYPE=fs`, `DEV_PREFIX=vd`), empty and unformatted, that live and die with the machine. They count toward the `SYSTEM_DISK_SIZE` quota. While OpenNebula hotplugs a disk the machine shows as busy.
 - **Custom sizes** respect the template's `USER_INPUTS` ranges for `VCPU` and `MEMORY` when the provider set them. A custom disk size sets `SIZE` on the template's first disk (at least the image's size; persistent images aren't resized).
 - **Quota is the tightest of user and group**, with `-1` resolved to the default quota and `-2` as unlimited. Sizes that don't fit are shown, struck through, with the reason.
+- **Disk space is the tightest of `SYSTEM_DISK_SIZE` and the datastore quotas.** On Ceph, a machine's disk cloned from an image counts toward the image datastore's quota, which is often the one a provider sets.
+- **The template's user inputs get their defaults.** Sunstone fills in a template's `USER_INPUTS` with their default values when you leave them alone; Lodger sends those same defaults, so a context value like `$DEPLOY_VENDOR_KEYS` resolves to what the provider intended instead of to an empty string. CPU, VCPU and memory come from the size you chose.
 
 ## Verifying on OpenNebula 6.10
 

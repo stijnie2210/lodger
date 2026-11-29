@@ -19,6 +19,8 @@ ufw allow from 10.0.0.0/8 & echo <done>]]></START_SCRIPT>
     <USER_INPUTS>
       <MEMORY><![CDATA[M|range||512..8192|2048]]></MEMORY>
       <VCPU><![CDATA[M|range||1..4|1]]></VCPU>
+      <VENDOR_ACCESS><![CDATA[O|boolean|Give the provider's engineers SSH access?| |NO]]></VENDOR_ACCESS>
+      <EXTRA_USER><![CDATA[O|text|Name of an extra sudo user.| |]]></EXTRA_USER>
     </USER_INPUTS>
     <VCPU><![CDATA[1]]></VCPU>
   </TEMPLATE>

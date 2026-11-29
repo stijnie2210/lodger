@@ -9,6 +9,7 @@ import (
 
 	dyn "github.com/OpenNebula/one/src/oca/go/src/goca/dynamic"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/group"
+	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/shared"
 	tmpl "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/template"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/user"
 	vn "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/virtualnetwork"
@@ -381,5 +382,48 @@ func TestDisksAndHotplug(t *testing.T) {
 	}
 	if busy("HOTPLUG") == "" || busy("RUNNING") != "" {
 		t.Error("a hotplug marks the machine busy")
+	}
+}
+
+func TestExtraTemplateFillsUserInputDefaults(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+	out := extraTemplate(&base.Template, cloud.Size{CPU: 3, MemoryMB: 1536}, "12", "", "k")
+	var parsed dyn.Template
+	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := parsed.GetStr("VENDOR_ACCESS"); got != "NO" {
+		t.Errorf("VENDOR_ACCESS = %q, want the input's default NO: %s", got, out)
+	}
+	if _, err := parsed.GetStr("EXTRA_USER"); err == nil {
+		t.Errorf("an input without a default stays unset: %s", out)
+	}
+	if got, _ := parsed.GetStr("VCPU"); got != "3" {
+		t.Errorf("VCPU = %q, the chosen size wins over the input's default", got)
+	}
+	if n := strings.Count(out, "<MEMORY>"); n != 1 {
+		t.Errorf("MEMORY appears %d times: %s", n, out)
+	}
+}
+
+func TestDiskQuotaIncludesDatastoreQuota(t *testing.T) {
+	group := shared.QuotasList{
+		VM:        []shared.VMQuota{{CPU: 8, Memory: 8192, VMs: -2, SystemDiskSize: -2}},
+		Datastore: []shared.DatastoreQuota{{ID: 100, Size: 409600, SizeUsed: 358400}},
+	}
+	user := shared.QuotasList{
+		VM:        []shared.VMQuota{{CPU: -1, Memory: -1, VMs: -1, SystemDiskSize: -1}},
+		Datastore: []shared.DatastoreQuota{{ID: 100, Size: -1, SizeUsed: 358400}},
+	}
+	q := combineQuota(user, shared.QuotasList{}, group, shared.QuotasList{})
+	if q.DiskMB.Unlimited || q.DiskMB.Max != 409600 || q.DiskMB.Used != 358400 {
+		t.Errorf("disk should come from the group's datastore quota: %+v", q.DiskMB)
+	}
+
+	defaults := shared.QuotasList{Datastore: []shared.DatastoreQuota{{ID: 100, Size: 102400}}}
+	q = combineQuota(user, defaults, shared.QuotasList{}, shared.QuotasList{})
+	if q.DiskMB.Max != 102400 {
+		t.Errorf("-1 on a datastore takes that datastore's default: %+v", q.DiskMB)
 	}
 }

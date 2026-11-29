@@ -470,10 +470,49 @@ func tighter(a, b cloud.Limit) cloud.Limit {
 	return a
 }
 
+func datastoreLimit(q, defaults shared.QuotasList) cloud.Limit {
+	out := cloud.Limit{Unlimited: true}
+	for _, ds := range q.Datastore {
+		def := float64(quotaUnlimited)
+		for _, d := range defaults.Datastore {
+			if d.ID == ds.ID {
+				def = float64(d.Size)
+			}
+		}
+		out = tighter(out, limit(float64(ds.SizeUsed), float64(ds.Size), def))
+	}
+	return out
+}
+
 func combineQuota(user, userDefaults, group, groupDefaults shared.QuotasList) cloud.Quota {
 	uc, um, uv, ud := vmLimits(user, userDefaults)
 	gc, gm, gv, gd := vmLimits(group, groupDefaults)
-	return cloud.Quota{CPU: tighter(uc, gc), MemoryMB: tighter(um, gm), VMs: tighter(uv, gv), DiskMB: tighter(ud, gd)}
+	disk := tighter(tighter(ud, gd), tighter(datastoreLimit(user, userDefaults), datastoreLimit(group, groupDefaults)))
+	return cloud.Quota{CPU: tighter(uc, gc), MemoryMB: tighter(um, gm), VMs: tighter(uv, gv), DiskMB: disk}
+}
+
+var sizeKeys = map[string]bool{"CPU": true, "VCPU": true, "MEMORY": true}
+
+func userInputDefaults(t *vm.Template) []element {
+	inputs, err := t.GetVector("USER_INPUTS")
+	if err != nil {
+		return nil
+	}
+	var out []element
+	for _, p := range inputs.Pairs {
+		key := strings.ToUpper(p.Key())
+		if sizeKeys[key] || !validKey(key) {
+			continue
+		}
+		parts := strings.Split(p.Value, "|")
+		if len(parts) < 5 {
+			continue
+		}
+		if def := strings.TrimSpace(parts[len(parts)-1]); def != "" {
+			out = append(out, element{key: key, value: def})
+		}
+	}
+	return out
 }
 
 var replacedContextKeys = map[string]bool{
@@ -568,6 +607,7 @@ func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey str
 		nic,
 		ctx,
 	}}
+	root.children = append(root.children, userInputDefaults(base)...)
 	if size.DiskMB > 0 {
 		root.children = append(root.children, diskElements(base, size.DiskMB)...)
 	}
