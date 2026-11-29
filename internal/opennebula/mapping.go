@@ -405,6 +405,9 @@ func machineWith(v *vm.VM, imageNames map[string]string, user string, now, resum
 	for _, nic := range v.Template.GetNICs() {
 		m.Addresses = append(m.Addresses, nicAddresses(nic)...)
 	}
+	if !m.Mine {
+		down = nil
+	}
 	waiting, gaveUp := waitingForReady(v, m.Status, now, resumed, down)
 	if waiting {
 		m.Status = cloud.StatusStarting

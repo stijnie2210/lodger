@@ -43,7 +43,7 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 		writeError(w, http.StatusNotFound, "unknown endpoint", "")
 	})
 	mux.Handle("/", s.spa())
-	return hostCheck(allowedHosts, sameOrigin(mux))
+	return hostCheck(allowedHosts, secureHeaders(sameOrigin(mux)))
 }
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
@@ -314,6 +314,23 @@ func hostCheck(allowed []string, next http.Handler) http.Handler {
 		if !ok[host] {
 			http.Error(w, "Lodger only answers on the host it listens on.", http.StatusForbidden)
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)
 	})

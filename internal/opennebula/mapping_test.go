@@ -318,6 +318,9 @@ func TestDoesntWaitWhenOneGateIsDown(t *testing.T) {
 	at := time.Unix(1764000020, 0).Add(20 * time.Second)
 	var asked string
 	down := func(endpoint string) bool { asked = endpoint; return true }
+	if machineWith(&v, nil, "someone-else", at, time.Time{}, down); asked != "" {
+		t.Errorf("Lodger only asks the OneGate of your own machines, not one a group member's machine names: asked %q", asked)
+	}
 	m := machineWith(&v, nil, "tenant", at, time.Time{}, down)
 	if asked != "https://gate.example.net" {
 		t.Errorf("asked about %q", asked)

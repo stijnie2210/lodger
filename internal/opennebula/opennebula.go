@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/image"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,7 +70,20 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}, gates: map[string]gateCheck{}, jobs: map[int]job{}, http: &http.Client{Timeout: 3 * time.Second}}, nil
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}, gates: map[string]gateCheck{}, jobs: map[int]job{}, http: gateClient()}, nil
+}
+
+func (e *Engine) Warnings(cfg Config) []string {
+	var out []string
+	if u, err := url.Parse(cfg.Endpoint); err == nil && u.Scheme == "http" {
+		if ip := net.ParseIP(u.Hostname()); u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			out = append(out, "the endpoint uses http, so your OpenNebula password travels unencrypted with every request; use https if your provider offers it")
+		}
+	}
+	if info, err := os.Stat(cfg.AuthFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+		out = append(out, fmt.Sprintf("%s can be read by other users on this computer; run chmod 600 on it", cfg.AuthFile))
+	}
+	return out
 }
 
 func readAuth(path string) (string, string, error) {
@@ -344,15 +359,33 @@ type gateCheck struct {
 	down bool
 }
 
+const maxGates = 16
+
+func gateClient() *http.Client {
+	return &http.Client{
+		Timeout:       3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+func gateURL(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
+}
+
 func (e *Engine) oneGateDown(endpoint string) bool {
-	if endpoint == "" {
+	if !gateURL(endpoint) {
 		return false
 	}
 	e.mu.Lock()
 	c, ok := e.gates[endpoint]
+	full := !ok && len(e.gates) >= maxGates
 	e.mu.Unlock()
 	if ok && time.Since(c.at) < gateRecheck {
 		return c.down
+	}
+	if full {
+		return false
 	}
 	down := false
 	if resp, err := e.http.Get(endpoint); err == nil {
@@ -714,6 +747,9 @@ func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
 		img, err := e.ctrl.Image(diskID).InfoContext(ctx, false)
 		if err == nil && img.RunningVMs > 0 {
 			return cloud.StateError{Message: fmt.Sprintf("%d machine(s) made from this image still use its disk. Delete them first.", img.RunningVMs)}
+		}
+		if err != nil || img.UName != e.user {
+			hasDisk = false
 		}
 	}
 	if err := e.ctrl.Template(tid).DeleteContext(ctx); err != nil {

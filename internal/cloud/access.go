@@ -3,6 +3,7 @@ package cloud
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
 )
 
 type Access struct {
@@ -67,6 +68,15 @@ func stoppedHint(m Machine) string {
 	return "This machine is stopped. Start it to connect again; its disk is kept."
 }
 
+var loginPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,31}$`)
+
+func commandSafe(user, ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	return err == nil && addr.Zone() == "" && addr.String() == ip && loginPattern.MatchString(user)
+}
+
+const unsafeCommandHint = "This machine's login name or address contains characters Lodger won't put in a command you copy. Check the machine's settings with whoever made it."
+
 func AccessFor(m Machine) Access {
 	addr, ok := BestAddress(m.Addresses)
 	if m.Status == StatusStopped || m.Status == StatusStopping {
@@ -82,6 +92,9 @@ func AccessFor(m Machine) Access {
 	user := m.User
 	if user == "" {
 		user = "root"
+	}
+	if !commandSafe(user, addr.IP) {
+		return Access{Reach: addr.Reach, Hint: unsafeCommandHint}
 	}
 	a := Access{
 		Command: fmt.Sprintf("ssh %s@%s", user, addr.IP),

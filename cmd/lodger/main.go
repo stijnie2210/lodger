@@ -78,6 +78,10 @@ func run(log *slog.Logger) error {
 		Addr:              *addr,
 		Handler:           server.New(engine, web.Assets(), log, allowed),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -134,6 +138,9 @@ func pickEngine(ctx context.Context, log *slog.Logger, o engineOptions) (cloud.E
 			return nil, fmt.Errorf("%w\nRun with -demo to try Lodger without a cloud.", err)
 		}
 		log.Info("connected to Incus", "endpoint", o.endpoint, "project", o.project, "version", engine.Version())
+		if info, err := os.Stat(o.key); err == nil && info.Mode().Perm()&0o077 != 0 {
+			log.Warn(o.key + " can be read by other users on this computer; run chmod 600 on it")
+		}
 		return engine, nil
 	case "opennebula":
 	default:
@@ -155,5 +162,8 @@ func pickEngine(ctx context.Context, log *slog.Logger, o engineOptions) (cloud.E
 		return nil, fmt.Errorf("can't reach OpenNebula at %s: %w", cfg.Endpoint, err)
 	}
 	log.Info("connected to OpenNebula", "endpoint", cfg.Endpoint, "version", version)
+	for _, w := range engine.Warnings(cfg) {
+		log.Warn(w)
+	}
 	return engine, nil
 }

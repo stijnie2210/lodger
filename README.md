@@ -85,7 +85,11 @@ Lodger offers the public keys in `~/.ssh/*.pub` and, on OpenNebula, the keys in 
 
 ## Security
 
-Lodger acts with your cloud credentials, and anyone who can reach its port can act as you. Keep it on localhost, which is the default. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes.
+Lodger acts with your cloud credentials and has no login of its own: anyone who can reach its port can act as you. Keep it on localhost, which is the default, and don't run it on a computer you share with people you wouldn't give your cloud login, because other users and programs on the same computer can reach localhost too.
+
+Against web pages you visit while Lodger runs, it only answers requests for its own host name (DNS rebinding), refuses writes that come from another site, can't be put in a frame, and loads no scripts or styles from anywhere but itself.
+
+Names and settings on machines come from your cloud, and in a group other people can set them. Lodger shows them as text and builds the SSH command only from a plain login name and a plain IP address; when a machine's settings don't fit that, it shows no command and says why. It warns at start when your OpenNebula endpoint uses plain http or when your credentials file is readable by others.
 
 It shows your own machines by default; under Group it also shows your group's, and it can change or delete any machine your account may change, including machines others in your group made. Point it at a test cloud first, or start with `-read-only`.
 

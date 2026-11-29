@@ -201,3 +201,29 @@ func TestDiskEndpoints(t *testing.T) {
 		t.Errorf("root disk: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	h := newTestServer(t)
+	for _, path := range []string{"/", "/api/engine", "/machines/100"} {
+		hd := do(h, "GET", path, "", nil).Header()
+		csp := hd.Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: CSP %q lacks %q", path, csp, want)
+			}
+		}
+		if strings.Contains(csp, "unsafe") {
+			t.Errorf("%s: CSP allows unsafe sources: %q", path, csp)
+		}
+		if hd.Get("X-Frame-Options") != "DENY" || hd.Get("X-Content-Type-Options") != "nosniff" || hd.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: headers %v", path, hd)
+		}
+	}
+	if cc := do(h, "GET", "/api/machines", "", nil).Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("API answers aren't stored by the browser: %q", cc)
+	}
+	rec := do(h, "GET", "/api/offer", "", map[string]string{"Host": "evil.example"})
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("a foreign host is refused before anything else: %d", rec.Code)
+	}
+}
