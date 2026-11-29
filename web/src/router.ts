@@ -2,6 +2,9 @@ import { createRouter, createWebHistory } from 'vue-router'
 import MachinesView from './views/MachinesView.vue'
 import NewMachineView from './views/NewMachineView.vue'
 import MachineView from './views/MachineView.vue'
+import { takeTokenFromLink } from './token'
+
+takeTokenFromLink()
 
 export const router = createRouter({
   history: createWebHistory(),

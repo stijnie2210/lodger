@@ -4,7 +4,6 @@ import { router } from './router'
 import './styles.css'
 import { takeTokenFromLink } from './token'
 
-takeTokenFromLink()
 window.addEventListener('hashchange', () => {
   if (takeTokenFromLink()) location.reload()
 })
