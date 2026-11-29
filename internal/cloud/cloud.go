@@ -210,4 +210,5 @@ type Machine struct {
 	RestorePoints    []RestorePoint `json:"restorePoints"`
 	RestorePointMB   int            `json:"restorePointMB,omitempty"`
 	RestorePointsOff string         `json:"restorePointsOff,omitempty"`
+	RestorePointsAll bool           `json:"restorePointsAllDisks,omitempty"`
 }

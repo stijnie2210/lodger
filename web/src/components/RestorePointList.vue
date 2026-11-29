@@ -99,8 +99,14 @@ function isConfirming(p: RestorePoint, kind: 'restore' | 'delete') {
       <p v-if="ownTask" class="busy" role="status">{{ machine.busy }}…</p>
     </div>
     <p class="small muted intro">
-      A restore point saves the root disk as it is at that moment, so you can go back to it later. Extra disks aren't
-      included. {{ cost }}
+      <template v-if="machine.restorePointsAllDisks">
+        A restore point saves all of this machine's disks as they are at that moment, so you can go back to it later.
+      </template>
+      <template v-else>
+        A restore point saves the root disk as it is at that moment, so you can go back to it later. Extra disks aren't
+        included.
+      </template>
+      {{ cost }}
     </p>
 
     <ul v-if="points.length" class="list">
@@ -113,8 +119,8 @@ function isConfirming(p: RestorePoint, kind: 'restore' | 'delete') {
 
         <div v-if="isConfirming(p, 'restore')" class="confirm" role="group" :aria-labelledby="`restore-text-${p.id}`">
           <p :id="`restore-text-${p.id}`" class="small">
-            <strong>Restore {{ machine.name }} to {{ p.name }}?</strong> Everything written to the root disk after
-            {{ stampTime(p.created) }} is lost.
+            <strong>Restore {{ machine.name }} to {{ p.name }}?</strong> Everything written to
+            {{ machine.restorePointsAllDisks ? 'its disks' : 'the root disk' }} after {{ stampTime(p.created) }} is lost.
           </p>
           <div class="confirm-actions">
             <button
