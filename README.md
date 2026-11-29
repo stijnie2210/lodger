@@ -6,7 +6,7 @@ Engines: OpenNebula and Incus. Proxmox is planned.
 
 ## Status
 
-Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
+Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, add and remove extra disks, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
 
 ## Try it
 
@@ -63,6 +63,7 @@ What Lodger does on Incus:
 - **Custom sizes** set `limits.cpu` and `limits.memory`, and a disk size on the root device. VMs start at the 10 GB Incus gives by default; a container's disk can only be sized on storage drivers that enforce it, not on `dir`.
 - **Quota** comes from the project's `limits.cpu`, `limits.memory` and `limits.instances`; Lodger sets `limits.cpu` and `limits.memory` on every machine it creates, which projects with limits require.
 - **Networks** are the managed networks your project can use. A restricted client can't read a network's config, so Lodger reads its subnet from the network's state. Incus leaves addressing to DHCP, so the number of free addresses is unknown.
+- **Extra disks are custom volumes** in the project's pool: a block volume for a VM, a filesystem mounted at `/mnt/data-N` for a container (on a `dir` pool its size isn't enforced). Removing a disk deletes its volume. They count toward `limits.disk`.
 - **Stopping and deleting** stop a running machine gracefully (up to 60 seconds); deleting then removes it. Starting a stopped machine is followed until it has an address again.
 
 For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a recent systemd (Debian 13, for instance) can hang on `systemd-networkd` because of AppArmor's restriction on unprivileged user namespaces; they never get an IPv4 address. Setting `security.nesting=true` (in a restricted project together with `restricted.containers.nesting=allow`) fixes that. Lodger shows such a machine as booting, not running.
@@ -74,6 +75,7 @@ For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a 
 - **Escaping is safe.** The extra template goes over the API as XML, because the string form in the Go client escapes values with both quotes and newlines wrongly.
 - **Running means you can log in.** OpenNebula calls a VM running when the hypervisor has started it. If the template's context has `REPORT_READY=YES`, Lodger waits for the guest to report `READY=YES` through OneGate before it shows the machine as running (and gives up after five minutes, with a notice). Before starting a stopped machine it resets `READY`, so a restart is followed the same way.
 - **Stop is a graceful power-off** (ACPI) and start resumes the machine; how long a stop takes depends on the guest.
+- **Extra disks are volatile disks** (`TYPE=fs`, `DEV_PREFIX=vd`), empty and unformatted, that live and die with the machine. They count toward the `SYSTEM_DISK_SIZE` quota. While OpenNebula hotplugs a disk the machine shows as busy.
 - **Custom sizes** respect the template's `USER_INPUTS` ranges for `VCPU` and `MEMORY` when the provider set them. A custom disk size sets `SIZE` on the template's first disk (at least the image's size; persistent images aren't resized).
 - **Quota is the tightest of user and group**, with `-1` resolved to the default quota and `-2` as unlimited. Sizes that don't fit are shown, struck through, with the reason.
 
