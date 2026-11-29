@@ -156,7 +156,7 @@ func TestParseMemory(t *testing.T) {
 
 func TestCloudInit(t *testing.T) {
 	key := `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKey me "quoted" #not-a-comment`
-	out, err := cloudInit("ubuntu", key)
+	out, err := cloudInit("ubuntu", key, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestCloudInit(t *testing.T) {
 	if doc["users"] == nil || doc["disable_root"] != nil {
 		t.Errorf("default user expected: %v", doc)
 	}
-	root, _ := cloudInit("root", key)
+	root, _ := cloudInit("root", key, false)
 	if !strings.Contains(root, `"disable_root":false`) {
 		t.Errorf("root login needs disable_root false: %s", root)
 	}
@@ -499,5 +499,30 @@ func TestSavedImage(t *testing.T) {
 	got := images(list, storage{pool: "default", driver: "dir"})
 	if len(got) != 1 || got[0].Name != "golden" || got[0].Description != "Saved from web-1" || !got[0].Deletable || got[0].SizeMB != 212 {
 		t.Errorf("%+v", got)
+	}
+}
+
+func TestFreshMachineIDForSavedImages(t *testing.T) {
+	spec := cloud.Spec{Name: "web-2", NetworkID: "incusbr0"}
+	size := cloud.Size{CPU: 1, MemoryMB: 1024}
+	saved := cloud.Image{ID: "abc", User: "debian", SavedFrom: "web-1"}
+	official := cloud.Image{ID: "def", User: "debian"}
+
+	ct, err := instancesPost(spec, saved, "container", size, "ssh-ed25519 AAAA k", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct.Start || strings.Contains(ct.Config[userDataKey], "machine-id") {
+		t.Errorf("a container from a saved image is created stopped, so Lodger can clear its machine ID before the first boot: start=%v", ct.Start)
+	}
+	vm, _ := instancesPost(spec, saved, typeVM, size, "ssh-ed25519 AAAA k", "default")
+	if !vm.Start || !strings.Contains(vm.Config[userDataKey], `"bootcmd":[["cloud-init-per","instance","lodger-machine-id"`) {
+		t.Errorf("a VM from a saved image resets its machine ID once through cloud-init: start=%v %s", vm.Start, vm.Config[userDataKey])
+	}
+	for _, typ := range []string{"container", typeVM} {
+		p, _ := instancesPost(spec, official, typ, size, "ssh-ed25519 AAAA k", "default")
+		if !p.Start || strings.Contains(p.Config[userDataKey], "machine-id") {
+			t.Errorf("%s from an official image is left as it was", typ)
+		}
 	}
 }

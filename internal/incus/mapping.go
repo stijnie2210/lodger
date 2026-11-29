@@ -598,12 +598,21 @@ func pendingMachine(name, project string, p *pendingState) cloud.Machine {
 	return machine(api.InstanceFull{Instance: api.Instance{Name: name, Status: "Pending", CreatedAt: p.since}}, project, p, initUnknown)
 }
 
-func cloudInit(user, key string) (string, error) {
+const machineIDReset = "command -v systemd-machine-id-setup >/dev/null || exit 0; rm -f /etc/machine-id && systemd-machine-id-setup"
+
+func needsMachineIDReset(img cloud.Image, imgType string) bool {
+	return img.SavedFrom != "" && imgType != typeVM
+}
+
+func cloudInit(user, key string, freshMachineID bool) (string, error) {
 	doc := map[string]any{
 		"ssh_authorized_keys": []string{key},
 		"package_update":      true,
 		"packages":            []string{"openssh-server"},
 		"runcmd":              [][]string{{"sh", "-c", "systemctl enable --now ssh 2>/dev/null || systemctl enable --now sshd 2>/dev/null || rc-update add sshd default 2>/dev/null; rc-service sshd start 2>/dev/null || true"}},
+	}
+	if freshMachineID {
+		doc["bootcmd"] = [][]string{{"cloud-init-per", "instance", "lodger-machine-id", "sh", "-c", machineIDReset}}
 	}
 	if user != "" && user != "root" {
 		doc["users"] = []any{"default"}
@@ -618,7 +627,9 @@ func cloudInit(user, key string) (string, error) {
 }
 
 func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.Size, key, pool string) (api.InstancesPost, error) {
-	userData, err := cloudInit(img.User, key)
+	saved := img.SavedFrom != ""
+	isVM := imgType == typeVM
+	userData, err := cloudInit(img.User, key, saved && isVM)
 	if err != nil {
 		return api.InstancesPost{}, err
 	}
@@ -629,14 +640,14 @@ func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.
 		devices["root"] = map[string]string{"type": "disk", "path": "/", "pool": pool, "size": strconv.Itoa(size.DiskMB) + "MiB"}
 	}
 	t := api.InstanceTypeContainer
-	if imgType == typeVM {
+	if isVM {
 		t = api.InstanceTypeVM
 	}
 	return api.InstancesPost{
 		Name:   spec.Name,
 		Type:   t,
 		Source: api.InstanceSource{Type: "image", Fingerprint: img.ID},
-		Start:  true,
+		Start:  !needsMachineIDReset(img, imgType),
 		InstancePut: api.InstancePut{
 			Profiles: []string{"default"},
 			Config: map[string]string{

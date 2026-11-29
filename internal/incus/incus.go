@@ -324,8 +324,12 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 	e.pending[spec.Name] = p
 	e.mu.Unlock()
 
+	reset := needsMachineIDReset(img, full.Type)
 	go func() {
 		err := op.Wait()
+		if err == nil && reset {
+			err = e.freshIdentityThenStart(spec.Name)
+		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if err != nil {
@@ -338,6 +342,26 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 	}()
 
 	return e.Machine(ctx, spec.Name)
+}
+
+func (e *Engine) freshIdentityThenStart(name string) error {
+	err := e.client.CreateInstanceFile(name, "/etc/machine-id", incus.InstanceFileArgs{
+		Content:   strings.NewReader(""),
+		Mode:      0o444,
+		Type:      "file",
+		WriteMode: "overwrite",
+	})
+	if err != nil {
+		e.log.Warn("couldn't clear the machine ID copied from the saved image", "name", name, "err", err)
+	}
+	op, err := e.client.UpdateInstanceState(name, api.InstanceStatePut{Action: "start", Timeout: -1}, "")
+	if err == nil {
+		err = op.Wait()
+	}
+	if err != nil {
+		return fmt.Errorf("starting: %w", err)
+	}
+	return nil
 }
 
 func (e *Engine) Delete(ctx context.Context, id string) error {
