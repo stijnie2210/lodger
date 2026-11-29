@@ -22,6 +22,7 @@ import (
 	"github.com/stijnie2210/lodger/internal/demo"
 	"github.com/stijnie2210/lodger/internal/incus"
 	"github.com/stijnie2210/lodger/internal/opennebula"
+	"github.com/stijnie2210/lodger/internal/proxmox"
 	"github.com/stijnie2210/lodger/internal/server"
 	"github.com/stijnie2210/lodger/web"
 )
@@ -40,16 +41,17 @@ func run(log *slog.Logger) error {
 	addr := flag.String("addr", "127.0.0.1:7878", "address to listen on")
 	var o engineOptions
 	flag.BoolVar(&o.demo, "demo", false, "use the built-in demo engine instead of a real cloud")
-	flag.StringVar(&o.kind, "engine", "opennebula", "which cloud: opennebula or incus")
-	flag.StringVar(&o.endpoint, "endpoint", "", "API endpoint, e.g. https://cloud.example.net/RPC2 for OpenNebula or https://host:8443 for Incus (required unless -demo)")
-	flag.StringVar(&o.authFile, "auth", "", "OpenNebula: file with user:password (default $ONE_AUTH or ~/.one/one_auth)")
+	flag.StringVar(&o.kind, "engine", "opennebula", "which cloud: opennebula, incus or proxmox")
+	flag.StringVar(&o.endpoint, "endpoint", "", "API endpoint, e.g. https://cloud.example.net/RPC2 for OpenNebula or https://host:8443 for Incus or https://host:8006 for Proxmox (required unless -demo)")
+	flag.StringVar(&o.authFile, "auth", "", "OpenNebula: file with user:password (default $ONE_AUTH or ~/.one/one_auth); Proxmox: file with your API token, user@realm!tokenid=secret")
 	flag.StringVar(&o.project, "project", "", "Incus: the project to work in")
+	flag.StringVar(&o.pool, "pool", "", "Proxmox: the resource pool to work in")
 	flag.StringVar(&o.cert, "cert", "", "Incus: client certificate (PEM)")
 	flag.StringVar(&o.key, "key", "", "Incus: client key (PEM)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	tokenFile := flag.String("token-file", "", "file with the token that lets your browser in (default: lodger/token in your user config folder, created if missing)")
 	readOnly := flag.Bool("read-only", false, "only look: refuse to create, stop, start or delete machines and disks")
-	flag.StringVar(&o.serverCert, "server-cert", "", "Incus: the server's certificate (PEM), so Lodger knows it talks to the right server")
+	flag.StringVar(&o.serverCert, "server-cert", "", "the server's certificate (PEM), so Lodger knows it talks to the right server; required for Incus, and for Proxmox when its certificate isn't from a trusted authority")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("lodger", version)
@@ -163,6 +165,7 @@ type engineOptions struct {
 	endpoint   string
 	authFile   string
 	project    string
+	pool       string
 	cert       string
 	key        string
 	serverCert string
@@ -195,9 +198,26 @@ func pickEngine(ctx context.Context, log *slog.Logger, o engineOptions) (cloud.E
 			log.Warn(o.key + " can be read by other users on this computer; run chmod 600 on it")
 		}
 		return engine, nil
+	case "proxmox":
+		engine, err := proxmox.New(ctx, proxmox.Config{
+			Endpoint:       o.endpoint,
+			TokenFile:      o.authFile,
+			ServerCertFile: o.serverCert,
+			Pool:           o.pool,
+			Home:           home,
+			Log:            log,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w\nRun with -demo to try Lodger without a cloud.", err)
+		}
+		log.Info("connected to Proxmox VE", "endpoint", o.endpoint, "pool", o.pool, "version", engine.Version())
+		if cloud.OpenToOthers(o.authFile) {
+			log.Warn(o.authFile + " can be read by other users on this computer; run chmod 600 on it")
+		}
+		return engine, nil
 	case "opennebula":
 	default:
-		return nil, fmt.Errorf("unknown -engine %q: use opennebula or incus", o.kind)
+		return nil, fmt.Errorf("unknown -engine %q: use opennebula, incus or proxmox", o.kind)
 	}
 	cfg := opennebula.ConfigFromEnv()
 	cfg.Endpoint = o.endpoint
