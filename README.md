@@ -152,7 +152,7 @@ make dev-web    # Vite on :5173, proxies /api to :7878
 make test       # Go tests and the TypeScript check
 make vulncheck  # govulncheck, failing on anything Lodger reaches except the accepted Incus server advisories
 make dist       # release archives for macOS, Linux and Windows in dist/
-./scripts/brew-formula.sh v0.2.2   # the Homebrew formula for a release, for stijnie2210/homebrew-tap
+./scripts/brew-formula.sh v0.3.0   # the Homebrew formula for a release; the release workflow pushes it to stijnie2210/homebrew-tap
 ```
 
 The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
