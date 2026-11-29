@@ -132,6 +132,14 @@ export interface Machine {
   problem?: string
   busy?: string
   disks: Disk[]
+  restorePoints?: RestorePoint[]
+  restorePointMB?: number
+}
+
+export interface RestorePoint {
+  id: string
+  name: string
+  created: string
 }
 
 export interface Disk {

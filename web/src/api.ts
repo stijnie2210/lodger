@@ -43,5 +43,11 @@ export const api = {
     request<void>('POST', `/api/machines/${encodeURIComponent(id)}/disks`, { sizeGB }),
   removeDisk: (id: string, disk: string) =>
     request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}/disks/${encodeURIComponent(disk)}`),
+  saveRestorePoint: (id: string, name: string) =>
+    request<void>('POST', `/api/machines/${encodeURIComponent(id)}/restore-points`, { name }),
+  restore: (id: string, point: string) =>
+    request<void>('POST', `/api/machines/${encodeURIComponent(id)}/restore-points/${encodeURIComponent(point)}/restore`),
+  deleteRestorePoint: (id: string, point: string) =>
+    request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}/restore-points/${encodeURIComponent(point)}`),
   start: (id: string) => request<void>('POST', `/api/machines/${encodeURIComponent(id)}/start`),
 }

@@ -9,6 +9,7 @@ import type { Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
 import StatusLine from '../components/StatusLine.vue'
 import DiskList from '../components/DiskList.vue'
+import RestorePointList from '../components/RestorePointList.vue'
 import { useNow } from '../useNow'
 import { copyText } from '../clipboard'
 import { usePoll } from '../usePoll'
@@ -115,6 +116,16 @@ const diskSummary = computed(() => {
   const total = disks.reduce((sum, d) => sum + (d.sizeMB || 0), 0)
   return total ? `its ${disks.length} disks (${memory(total)})` : `its ${disks.length} disks`
 })
+
+const lossSummary = computed(() => {
+  const n = machine.value?.restorePoints?.length ?? 0
+  if (!n) return diskSummary.value
+  return `${diskSummary.value} and ${n === 1 ? 'its restore point' : `its ${n} restore points`}`
+})
+
+const lossIsPlural = computed(
+  () => (machine.value?.disks?.length ?? 0) > 1 || (machine.value?.restorePoints?.length ?? 0) > 0,
+)
 
 async function copy() {
   const cmd = access.value?.command
@@ -286,12 +297,13 @@ async function remove() {
 
         <div class="disks-slot">
           <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
+          <RestorePointList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
         </div>
       </div>
 
       <section v-if="!shared.info?.readOnly" class="delete-zone" aria-labelledby="danger-title">
         <h2 id="danger-title" class="section-title">Delete this machine</h2>
-        <p class="muted">Deleting removes the machine and {{ diskSummary }}. It can't be undone.</p>
+        <p class="muted">Deleting removes the machine{{ machine.restorePoints?.length ? ',' : ' and' }} {{ lossSummary }}. It can't be undone.</p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
         <div v-if="machine.status === 'deleting'" class="muted" role="status">Deleting. You'll go back to your machines once it's gone.</div>
         <div v-else-if="!confirming">
@@ -303,7 +315,7 @@ async function remove() {
           <p id="confirm-text">
             <strong>Delete {{ machine.name }}?</strong>
             <template v-if="!machine.mine"> It belongs to {{ machine.owner || 'someone else' }}, not to you.</template>
-            {{ diskSummary.charAt(0).toUpperCase() + diskSummary.slice(1) }} {{ (machine.disks?.length ?? 0) > 1 ? 'go' : 'goes' }} with it.
+            {{ lossSummary.charAt(0).toUpperCase() + lossSummary.slice(1) }} {{ lossIsPlural ? 'go' : 'goes' }} with it.
           </p>
           <div class="confirm-actions">
             <button id="confirm-delete" class="button danger solid" type="button" :disabled="deleting" @click="remove">
