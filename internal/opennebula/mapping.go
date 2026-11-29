@@ -222,10 +222,26 @@ func atoi(s string) int {
 	return n
 }
 
-const readyGrace = 5 * time.Minute
+const (
+	readyGrace       = 5 * time.Minute
+	firstBootWindow  = 10 * time.Minute
+	firstBootCaution = "This image doesn't say when its first boot is done, so for the first minutes it may still be installing updates or applying settings."
+)
 
 func reportsReady(v *vm.VM) bool {
-	return strings.EqualFold(contextValue(&v.Template.Template, "REPORT_READY"), "YES")
+	t := &v.Template.Template
+	return strings.EqualFold(contextValue(t, "REPORT_READY"), "YES") && contextValue(t, "ONEGATE_ENDPOINT") != ""
+}
+
+func runningSince(v *vm.VM, resumed time.Time) time.Time {
+	started := time.Unix(int64(v.STime), 0)
+	if n := len(v.HistoryRecords); n > 0 && v.HistoryRecords[n-1].RSTime > 0 {
+		started = time.Unix(int64(v.HistoryRecords[n-1].RSTime), 0)
+	}
+	if resumed.After(started) {
+		started = resumed
+	}
+	return started
 }
 
 func waitingForReady(v *vm.VM, st cloud.Status, now, resumed time.Time) (waiting, gaveUp bool) {
@@ -235,14 +251,7 @@ func waitingForReady(v *vm.VM, st cloud.Status, now, resumed time.Time) (waiting
 	if ready, _ := v.UserTemplate.GetStr("READY"); strings.EqualFold(ready, "YES") {
 		return false, false
 	}
-	started := time.Unix(int64(v.STime), 0)
-	if n := len(v.HistoryRecords); n > 0 && v.HistoryRecords[n-1].RSTime > 0 {
-		started = time.Unix(int64(v.HistoryRecords[n-1].RSTime), 0)
-	}
-	if resumed.After(started) {
-		started = resumed
-	}
-	if now.Sub(started) < readyGrace {
+	if now.Sub(runningSince(v, resumed)) < readyGrace {
 		return true, false
 	}
 	return false, true
@@ -279,6 +288,9 @@ func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed t
 		m.Problem = "The machine didn't report that it finished booting, so SSH may not work yet."
 	}
 	m.Access = cloud.AccessFor(m)
+	if m.Status == cloud.StatusRunning && !reportsReady(v) && m.Access.Ready && now.Sub(runningSince(v, resumed)) < firstBootWindow {
+		m.Access.Hint = firstBootCaution + " " + m.Access.Hint
+	}
 	m.Progress = progress(v, state, lcm, m.Status)
 	if waiting {
 		m.Progress = cloud.NewProgress(cloud.StageBooting, false, stampsOf(m.Progress))
@@ -580,15 +592,20 @@ func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey str
 		nic.children = append(nic.children, element{key: "IP", value: ip})
 	}
 	ctx := element{key: "CONTEXT"}
-	hasHostname := false
+	hasHostname, decidesReady, hasToken := false, false, false
 	if old, err := base.GetVector("CONTEXT"); err == nil {
 		for _, p := range old.Pairs {
 			key := strings.ToUpper(p.Key())
 			if replacedContextKeys[key] || strings.HasPrefix(key, "ETH") || !validKey(key) {
 				continue
 			}
-			if key == "SET_HOSTNAME" {
+			switch key {
+			case "SET_HOSTNAME":
 				hasHostname = true
+			case "REPORT_READY":
+				decidesReady = true
+			case "TOKEN":
+				hasToken = true
 			}
 			ctx.children = append(ctx.children, element{key: key, value: p.Value})
 		}
@@ -599,6 +616,12 @@ func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey str
 	)
 	if !hasHostname {
 		ctx.children = append(ctx.children, element{key: "SET_HOSTNAME", value: "$NAME"})
+	}
+	if !decidesReady {
+		ctx.children = append(ctx.children, element{key: "REPORT_READY", value: "YES"})
+		if !hasToken {
+			ctx.children = append(ctx.children, element{key: "TOKEN", value: "YES"})
+		}
 	}
 	root := element{key: "TEMPLATE", children: []element{
 		{key: "CPU", value: strconv.Itoa(size.CPU)},

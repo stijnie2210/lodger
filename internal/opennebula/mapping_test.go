@@ -250,7 +250,7 @@ func TestWaitsForReportReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withReport := strings.Replace(string(raw), "<USERNAME><![CDATA[ubuntu]]></USERNAME></CONTEXT>", "<USERNAME><![CDATA[ubuntu]]></USERNAME><REPORT_READY><![CDATA[YES]]></REPORT_READY></CONTEXT>", 1)
+	withReport := strings.Replace(string(raw), "<USERNAME><![CDATA[ubuntu]]></USERNAME></CONTEXT>", "<USERNAME><![CDATA[ubuntu]]></USERNAME><REPORT_READY><![CDATA[YES]]></REPORT_READY><ONEGATE_ENDPOINT><![CDATA[http://10.42.7.1:5030]]></ONEGATE_ENDPOINT></CONTEXT>", 1)
 	if withReport == string(raw) {
 		t.Fatal("fixture changed: no CONTEXT to extend")
 	}
@@ -284,8 +284,54 @@ func TestWaitsForReportReady(t *testing.T) {
 
 	var plain vm.VM
 	xml.Unmarshal(raw, &plain)
-	if m := machine(&plain, nil, "tenant", booted.Add(time.Second), time.Time{}); m.Status != cloud.StatusRunning {
+	m = machine(&plain, nil, "tenant", booted.Add(time.Second), time.Time{})
+	if m.Status != cloud.StatusRunning || !m.Access.Ready {
 		t.Errorf("templates without REPORT_READY stay as they were: %s", m.Status)
+	}
+	if !strings.Contains(m.Access.Hint, "first boot") {
+		t.Errorf("without a ready signal the hint says the first boot may still run: %q", m.Access.Hint)
+	}
+	if m := machine(&plain, nil, "tenant", booted.Add(11*time.Minute), time.Time{}); strings.Contains(m.Access.Hint, "first boot") {
+		t.Errorf("after ten minutes the first-boot note goes: %q", m.Access.Hint)
+	}
+
+	noGate := strings.Replace(withReport, "<ONEGATE_ENDPOINT><![CDATA[http://10.42.7.1:5030]]></ONEGATE_ENDPOINT>", "", 1)
+	var ng vm.VM
+	if err := xml.Unmarshal([]byte(noGate), &ng); err != nil {
+		t.Fatal(err)
+	}
+	if m := machine(&ng, nil, "tenant", booted.Add(20*time.Second), time.Time{}); m.Status != cloud.StatusRunning || !strings.Contains(m.Access.Hint, "first boot") {
+		t.Errorf("REPORT_READY without a OneGate endpoint can't report, so Lodger doesn't wait for it: %s %q", m.Status, m.Access.Hint)
+	}
+}
+
+func TestExtraTemplateAsksForReady(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+	out := extraTemplate(&base.Template, cloud.Size{CPU: 1, MemoryMB: 1024}, "12", "", "k")
+	var parsed dyn.Template
+	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := parsed.GetVector("CONTEXT")
+	for k, want := range map[string]string{"REPORT_READY": "YES", "TOKEN": "YES"} {
+		if got, _ := ctx.GetStr(k); got != want {
+			t.Errorf("%s = %q, want %q: %s", k, got, want, out)
+		}
+	}
+
+	var decided tmpl.Template
+	raw, _ := os.ReadFile("testdata/template.xml")
+	withNo := strings.Replace(string(raw), "<CONTEXT>", "<CONTEXT><REPORT_READY><![CDATA[NO]]></REPORT_READY>", 1)
+	if withNo == string(raw) {
+		t.Fatal("fixture changed: no CONTEXT")
+	}
+	if err := xml.Unmarshal([]byte(withNo), &decided); err != nil {
+		t.Fatal(err)
+	}
+	out = extraTemplate(&decided.Template, cloud.Size{CPU: 1, MemoryMB: 1024}, "12", "", "k")
+	if strings.Count(out, "<REPORT_READY>") != 1 || !strings.Contains(out, "<REPORT_READY>NO</REPORT_READY>") || strings.Contains(out, "<TOKEN>") {
+		t.Errorf("a template that sets REPORT_READY decides: %s", out)
 	}
 }
 
