@@ -37,6 +37,7 @@ type Engine struct {
 
 	mu      sync.Mutex
 	resumed map[int]time.Time
+	netLock map[string]*sync.Mutex
 }
 
 func ConfigFromEnv() Config {
@@ -62,7 +63,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}}, nil
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}}, nil
 }
 
 func readAuth(path string) (string, string, error) {
@@ -226,23 +227,52 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 		return cloud.Machine{}, err
 	}
 	key, _ := cloud.KeyByID(s.offer, spec.KeyID)
-	ip := ""
-	if ar := s.plans[spec.NetworkID].arID; ar != "" {
-		netID, _ := strconv.Atoi(spec.NetworkID)
+	ar := s.plans[spec.NetworkID].arID
+	if ar == "" {
+		extra := extraTemplate(&base.Template, size, spec.NetworkID, "", key.Public)
+		id, err := e.ctrl.Template(tplID).InstantiateContext(ctx, spec.Name, false, extra, false)
+		if err != nil {
+			return cloud.Machine{}, fmt.Errorf("creating machine: %w", err)
+		}
+		return e.Machine(ctx, strconv.Itoa(id))
+	}
+
+	lock := e.networkLock(spec.NetworkID)
+	lock.Lock()
+	defer lock.Unlock()
+	netID, _ := strconv.Atoi(spec.NetworkID)
+	skip := map[string]bool{}
+	for attempt := 0; ; attempt++ {
 		full, err := e.ctrl.VirtualNetwork(netID).InfoContext(ctx, false)
 		if err != nil {
 			return cloud.Machine{}, fmt.Errorf("reading network %s: %w", spec.NetworkID, err)
 		}
-		if ip, err = freeIP(*full, ar); err != nil {
+		ip, err := freeIP(*full, ar, skip)
+		if err != nil {
 			return cloud.Machine{}, err
 		}
+		extra := extraTemplate(&base.Template, size, spec.NetworkID, ip, key.Public)
+		id, err := e.ctrl.Template(tplID).InstantiateContext(ctx, spec.Name, false, extra, false)
+		if err == nil {
+			return e.Machine(ctx, strconv.Itoa(id))
+		}
+		if !leaseTaken(err) || attempt == 2 {
+			return cloud.Machine{}, fmt.Errorf("creating machine: %w", err)
+		}
+		slog.Info("address was taken in the meantime, trying the next one", "ip", ip)
+		skip[ip] = true
 	}
-	extra := extraTemplate(&base.Template, size, spec.NetworkID, ip, key.Public)
-	id, err := e.ctrl.Template(tplID).InstantiateContext(ctx, spec.Name, false, extra, false)
-	if err != nil {
-		return cloud.Machine{}, fmt.Errorf("creating machine: %w", err)
+}
+
+func (e *Engine) networkLock(id string) *sync.Mutex {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if l, ok := e.netLock[id]; ok {
+		return l
 	}
-	return e.Machine(ctx, strconv.Itoa(id))
+	l := &sync.Mutex{}
+	e.netLock[id] = l
+	return l
 }
 
 func (e *Engine) Stop(ctx context.Context, id string) error {

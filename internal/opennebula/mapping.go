@@ -445,7 +445,7 @@ type element struct {
 	children []element
 }
 
-func freeIP(v vn.VirtualNetwork, arID string) (string, error) {
+func freeIP(v vn.VirtualNetwork, arID string, skip map[string]bool) (string, error) {
 	for _, ar := range v.ARs {
 		if ar.ID != arID {
 			continue
@@ -460,7 +460,7 @@ func freeIP(v vn.VirtualNetwork, arID string) (string, error) {
 		}
 		addr := start
 		for range ar.Size {
-			if !used[addr.String()] {
+			if !used[addr.String()] && !skip[addr.String()] {
 				return addr.String(), nil
 			}
 			addr = addr.Next()
@@ -487,6 +487,10 @@ func diskElements(base *vm.Template, sizeMB int) []element {
 		out = append(out, disk)
 	}
 	return out
+}
+
+func leaseTaken(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "Cannot get IP/MAC lease")
 }
 
 func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey string) string {
