@@ -22,6 +22,8 @@ type Engine interface {
 	Machine(ctx context.Context, id string) (Machine, error)
 	Create(ctx context.Context, spec Spec) (Machine, error)
 	Delete(ctx context.Context, id string) error
+	Stop(ctx context.Context, id string) error
+	Start(ctx context.Context, id string) error
 }
 
 type Offer struct {

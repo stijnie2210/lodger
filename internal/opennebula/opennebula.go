@@ -211,6 +211,36 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 	return e.Machine(ctx, strconv.Itoa(id))
 }
 
+func (e *Engine) Stop(ctx context.Context, id string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanStop(m.Status); err != nil {
+		return err
+	}
+	n, _ := parseID(id)
+	if err := e.ctrl.VM(n).PoweroffContext(ctx); err != nil {
+		return fmt.Errorf("stopping machine %s: %w", id, err)
+	}
+	return nil
+}
+
+func (e *Engine) Start(ctx context.Context, id string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanStart(m.Status); err != nil {
+		return err
+	}
+	n, _ := parseID(id)
+	if err := e.ctrl.VM(n).ResumeContext(ctx); err != nil {
+		return fmt.Errorf("starting machine %s: %w", id, err)
+	}
+	return nil
+}
+
 func (e *Engine) Delete(ctx context.Context, id string) error {
 	n, err := parseID(id)
 	if err != nil {

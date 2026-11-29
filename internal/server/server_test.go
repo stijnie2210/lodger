@@ -142,3 +142,27 @@ func TestEngineInfo(t *testing.T) {
 		t.Errorf("%+v", info)
 	}
 }
+
+func TestStopStartEndpoints(t *testing.T) {
+	h := newTestServer(t)
+	var ms []cloud.Machine
+	json.Unmarshal(do(h, "GET", "/api/machines", "", nil).Body.Bytes(), &ms)
+	var id string
+	for _, m := range ms {
+		if m.Status == cloud.StatusRunning {
+			id = m.ID
+		}
+	}
+	if rec := do(h, "POST", "/api/machines/"+id+"/start", "", nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "stopped machine") {
+		t.Errorf("start running: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/machines/"+id+"/stop", "", nil); rec.Code != http.StatusAccepted {
+		t.Errorf("stop: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/machines/999999/stop", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("stop missing: %d", rec.Code)
+	}
+	if rec := do(h, "POST", "/api/machines/"+id+"/stop", "", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}); rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site stop: %d", rec.Code)
+	}
+}

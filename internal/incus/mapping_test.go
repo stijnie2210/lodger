@@ -133,7 +133,7 @@ func TestMachineStates(t *testing.T) {
 		t.Errorf("create problem: %q", m.Problem)
 	}
 	running := inst
-	if m := machine(running, "acme", &pendingState{since: time.Now(), deleteErr: "stop timed out"}, initDone); m.Status != cloud.StatusRunning || m.Problem != "Deleting failed: stop timed out" {
+	if m := machine(running, "acme", &pendingState{since: time.Now(), actionErr: "Deleting failed: stop timed out"}, initDone); m.Status != cloud.StatusRunning || m.Problem != "Deleting failed: stop timed out" {
 		t.Errorf("failed delete keeps the real status: %s %q", m.Status, m.Problem)
 	}
 	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}, initUnknown); m.Status != cloud.StatusDeleting {
@@ -287,5 +287,25 @@ func TestFirstBootRestartStaysBooting(t *testing.T) {
 	}
 	if m := machine(inst, "acme", nil, initDone); m.Status != cloud.StatusStopped {
 		t.Errorf("stopped after boot finished: %s", m.Status)
+	}
+}
+
+func TestPowerPending(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	if m := machine(inst, "acme", &pendingState{since: time.Now(), stopping: true}, initDone); m.Status != cloud.StatusStopping || m.Access.Ready {
+		t.Errorf("stopping: %s ready=%v", m.Status, m.Access.Ready)
+	}
+	stopped := inst
+	stopped.Status = "Stopped"
+	stopped.State = nil
+	if m := machine(stopped, "acme", nil, initDone); m.Status != cloud.StatusStopped || !strings.Contains(m.Access.Hint, "Start it") {
+		t.Errorf("stopped: %s %q", m.Status, m.Access.Hint)
+	}
+	if m := machine(stopped, "acme", &pendingState{since: time.Now(), starting: true}, initDone); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
+		t.Errorf("starting: %s %d", m.Status, m.Progress.Current)
+	}
+	if m := machine(inst, "acme", &pendingState{since: time.Now(), actionErr: "Stopping failed: timeout"}, initDone); m.Problem != "Stopping failed: timeout" || m.Status != cloud.StatusRunning {
+		t.Errorf("failed stop: %s %q", m.Status, m.Problem)
 	}
 }

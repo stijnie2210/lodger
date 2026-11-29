@@ -28,6 +28,8 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 	mux.HandleFunc("POST /api/machines", s.create)
 	mux.HandleFunc("GET /api/machines/{id}", s.machine)
 	mux.HandleFunc("DELETE /api/machines/{id}", s.remove)
+	mux.HandleFunc("POST /api/machines/{id}/stop", s.power("stop"))
+	mux.HandleFunc("POST /api/machines/{id}/start", s.power("start"))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown endpoint", "")
 	})
@@ -93,9 +95,28 @@ func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+func (s *Server) power(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		run := s.engine.Stop
+		if action == "start" {
+			run = s.engine.Start
+		}
+		if err := run(r.Context(), id); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.log.Info("machine "+action, "id", id)
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	var verr cloud.ValidationError
+	var serr cloud.StateError
 	switch {
+	case errors.As(err, &serr):
+		writeError(w, http.StatusConflict, serr.Message, "")
 	case errors.As(err, &verr):
 		writeError(w, http.StatusUnprocessableEntity, verr.Message, verr.Field)
 	case errors.Is(err, cloud.ErrNotFound):

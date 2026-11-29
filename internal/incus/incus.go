@@ -327,9 +327,9 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 	}
 
 	e.mu.Lock()
-	if p, ok := e.pending[id]; ok && (p.creating || p.deleting) {
+	if p, ok := e.pending[id]; ok && p.busy() {
 		e.mu.Unlock()
-		return fmt.Errorf("machine %s is still being created or deleted, try again in a moment", id)
+		return cloud.StateError{Message: "This machine is busy with something else. Try again in a moment."}
 	}
 	p := &pendingState{since: time.Now(), deleting: true}
 	e.pending[id] = p
@@ -343,11 +343,59 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 		if err != nil {
 			e.log.Error("deleting machine failed", "name", id, "err", err)
 			p.deleting = false
-			p.deleteErr = err.Error()
+			p.actionErr = "Deleting failed: " + err.Error()
 			return
 		}
 		delete(e.pending, id)
 		delete(e.inits, id)
+	}()
+	return nil
+}
+
+func (p *pendingState) busy() bool {
+	return p.creating || p.deleting || p.stopping || p.starting
+}
+
+func (e *Engine) Stop(ctx context.Context, id string) error {
+	return e.power(ctx, id, cloud.CanStop, "stop", func(p *pendingState) { p.stopping = true }, "Stopping failed: ")
+}
+
+func (e *Engine) Start(ctx context.Context, id string) error {
+	return e.power(ctx, id, cloud.CanStart, "start", func(p *pendingState) { p.starting = true }, "Starting failed: ")
+}
+
+func (e *Engine) power(ctx context.Context, id string, allowed func(cloud.Status) error, action string, mark func(*pendingState), failure string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := allowed(m.Status); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if p, ok := e.pending[id]; ok && p.busy() {
+		e.mu.Unlock()
+		return cloud.StateError{Message: "This machine is busy with something else. Try again in a moment."}
+	}
+	p := &pendingState{since: time.Now()}
+	mark(p)
+	e.pending[id] = p
+	e.mu.Unlock()
+
+	go func() {
+		op, err := e.client.UpdateInstanceState(id, api.InstanceStatePut{Action: action, Timeout: 60}, "")
+		if err == nil {
+			err = op.Wait()
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err != nil {
+			e.log.Error("machine "+action+" failed", "name", id, "err", err)
+			p.stopping, p.starting = false, false
+			p.actionErr = failure + err.Error()
+			return
+		}
+		delete(e.pending, id)
 	}()
 	return nil
 }

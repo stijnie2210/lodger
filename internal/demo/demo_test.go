@@ -3,6 +3,7 @@ package demo
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +119,47 @@ func TestRejectsUnusableImage(t *testing.T) {
 	var verr cloud.ValidationError
 	if !errors.As(err, &verr) || verr.Field != "imageId" {
 		t.Errorf("image without cloud-init: %v", err)
+	}
+}
+
+func TestStopAndStart(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
+	e := New(t.TempDir(), c.now)
+	ms, _ := e.Machines(ctx, false)
+	var id string
+	for _, m := range ms {
+		if m.Name == "web-1" {
+			id = m.ID
+		}
+	}
+
+	var serr cloud.StateError
+	if err := e.Start(ctx, id); !errors.As(err, &serr) {
+		t.Fatalf("starting a running machine must be refused: %v", err)
+	}
+	if err := e.Stop(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := e.Machine(ctx, id); m.Status != cloud.StatusStopping {
+		t.Errorf("right after stop: %s", m.Status)
+	}
+	c.advance(4 * time.Second)
+	m, _ := e.Machine(ctx, id)
+	if m.Status != cloud.StatusStopped || m.Access.Ready || !strings.Contains(m.Access.Hint, "stopped") {
+		t.Errorf("stopped: %s %+v", m.Status, m.Access)
+	}
+	if err := e.Stop(ctx, id); !errors.As(err, &serr) {
+		t.Errorf("stopping a stopped machine must be refused: %v", err)
+	}
+	if err := e.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := e.Machine(ctx, id); m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting {
+		t.Errorf("starting: %s %d", m.Status, m.Progress.Current)
+	}
+	c.advance(5 * time.Second)
+	if m, _ := e.Machine(ctx, id); m.Status != cloud.StatusRunning || !m.Access.Ready {
+		t.Errorf("running again: %s", m.Status)
 	}
 }

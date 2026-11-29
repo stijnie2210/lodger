@@ -15,6 +15,8 @@ type entry struct {
 	machine   cloud.Machine
 	createdAt time.Time
 	deletedAt time.Time
+	stopAt    time.Time
+	startAt   time.Time
 	failAt    int
 }
 
@@ -134,6 +136,17 @@ func (e *Engine) view(en *entry) cloud.Machine {
 	case !en.deletedAt.IsZero():
 		m.Status = cloud.StatusDeleting
 		m.EngineInfo = "ACTIVE SHUTDOWN"
+	case !en.stopAt.IsZero() && en.stopAt.After(en.startAt):
+		m.Status = cloud.StatusStopped
+		m.EngineInfo = "POWEROFF"
+		if e.now().Sub(en.stopAt) < 3*time.Second {
+			m.Status = cloud.StatusStopping
+			m.EngineInfo = "ACTIVE SHUTDOWN_POWEROFF"
+		}
+	case !en.startAt.IsZero() && e.now().Sub(en.startAt) < 4*time.Second:
+		m.Status = cloud.StatusStarting
+		m.EngineInfo = "ACTIVE BOOT_POWEROFF"
+		current = cloud.StageBooting
 	case failed:
 		m.Status = cloud.StatusFailed
 		m.EngineInfo = "ACTIVE BOOT_FAILURE"
@@ -226,6 +239,28 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 		return cloud.Machine{}, err
 	}
 	return e.view(e.add(spec)), nil
+}
+
+func (e *Engine) Stop(ctx context.Context, id string) error {
+	return e.power(id, cloud.CanStop, func(en *entry) { en.stopAt = e.now() })
+}
+
+func (e *Engine) Start(ctx context.Context, id string) error {
+	return e.power(id, cloud.CanStart, func(en *entry) { en.startAt = e.now() })
+}
+
+func (e *Engine) power(id string, allowed func(cloud.Status) error, apply func(*entry)) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	if err := allowed(e.view(en).Status); err != nil {
+		return err
+	}
+	apply(en)
+	return nil
 }
 
 func (e *Engine) Delete(ctx context.Context, id string) error {

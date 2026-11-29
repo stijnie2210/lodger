@@ -251,8 +251,10 @@ type pendingState struct {
 	since     time.Time
 	creating  bool
 	deleting  bool
+	stopping  bool
+	starting  bool
 	createErr string
-	deleteErr string
+	actionErr string
 }
 
 func addresses(state *api.InstanceState, network string) []cloud.Address {
@@ -343,6 +345,9 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 	case p != nil && p.deleting:
 		m.Status = cloud.StatusDeleting
 		current = cloud.StageRunning
+	case p != nil && p.stopping:
+		m.Status = cloud.StatusStopping
+		current = cloud.StageRunning
 	case p != nil && p.createErr != "":
 		m.Status = cloud.StatusFailed
 		m.Problem = "Creating the machine failed: " + p.createErr
@@ -375,6 +380,10 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 		m.Status = cloud.StatusStarting
 		current = cloud.StagePreparing
 		stamps[cloud.StagePreparing] = cloud.Stamp(p.since)
+	case p != nil && p.starting:
+		m.Status = cloud.StatusStarting
+		current = cloud.StageBooting
+		stamps[cloud.StagePreparing] = stamps[cloud.StageQueued]
 	case inst.Status == "Stopped" && initState == initRunning:
 		m.Status = cloud.StatusStarting
 		current = cloud.StageBooting
@@ -390,8 +399,8 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 		m.Status = cloud.StatusUnknown
 		current = cloud.StageRunning
 	}
-	if p != nil && p.deleteErr != "" {
-		m.Problem = "Deleting failed: " + p.deleteErr
+	if p != nil && p.actionErr != "" {
+		m.Problem = p.actionErr
 	}
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	m.Access = cloud.AccessFor(m)
