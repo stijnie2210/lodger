@@ -33,6 +33,8 @@ brew install stijnie2210/tap/lodger
 lodger -demo
 ```
 
+Use the full name like this; Homebrew then trusts the formula by itself.
+
 Or download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64), unpack it and try the demo:
 
 ```sh
