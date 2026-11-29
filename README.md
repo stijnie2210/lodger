@@ -35,12 +35,20 @@ lodger -demo
 
 Use the full name like this; Homebrew then trusts the formula by itself.
 
-Or download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64), unpack it and try the demo:
+Or download the archive for your system from the [releases](../../releases) (macOS, Linux or Windows, arm64 or amd64), unpack it and try the demo:
 
 ```sh
 tar xzf lodger-v0.2.2-darwin-arm64.tar.gz
 cd lodger-v0.2.2-darwin-arm64
 ./lodger -demo
+```
+
+On Windows (from v0.3.0 on), in PowerShell:
+
+```powershell
+Expand-Archive lodger-v0.3.0-windows-amd64.zip .
+cd lodger-v0.3.0-windows-amd64
+.\lodger.exe -demo
 ```
 
 Open http://127.0.0.1:7878. The demo is a pretend cloud with a few machines, three networks and a quota, so you can try everything without credentials.
@@ -60,6 +68,8 @@ gh attestation verify lodger-v0.2.2-darwin-arm64.tar.gz -R stijnie2210/lodger
 
 On macOS, a file downloaded with a browser is quarantined and the binary isn't signed by Apple (Homebrew doesn't have this problem). Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
 
+On Windows, `lodger.exe` isn't code-signed. If Smart App Control is on (Windows Security, App & browser control), Windows refuses to start it with "An Application Control policy has blocked this file", and unblocking the file doesn't change that. Lodger is a command-line program, so start it from PowerShell or Windows Terminal rather than by double-clicking it.
+
 To build it yourself you need Go 1.27 and Node 24: `make build`, then `./lodger -demo`.
 
 ## Use it with OpenNebula
@@ -70,6 +80,14 @@ Put your OpenNebula login in `~/.one/one_auth` as `username:password`, readable 
 mkdir -p ~/.one && touch ~/.one/one_auth && chmod 600 ~/.one/one_auth
 nano ~/.one/one_auth
 ./lodger -endpoint https://cloud.example.net/RPC2
+```
+
+On Windows the file is `%USERPROFILE%\.one\one_auth`; files in your user folder are already readable only by you:
+
+```powershell
+mkdir $env:USERPROFILE\.one
+notepad $env:USERPROFILE\.one\one_auth
+.\lodger.exe -endpoint https://cloud.example.net/RPC2
 ```
 
 Lodger prints a link like `http://127.0.0.1:7878/#token=…`; open it once and your browser stays let in (see [Security](#security)).
@@ -124,7 +142,7 @@ Some changes need Lodger to stay connected while they run: resizing a running ma
 
 ## Status
 
-Early. Everything works against the built-in demo engine and has been run against OpenNebula 6.10 (a miniONE lab and a provider's 6.10.5 with Ceph and Open vSwitch), OpenNebula 7.4 (a miniONE lab) and Incus 6.0.5, as a normal tenant. The engine pages list what exactly was tested.
+Early. Everything works against the built-in demo engine and has been run against OpenNebula 6.10 (a miniONE lab and a provider's 6.10.5 with Ceph and Open vSwitch), OpenNebula 7.4 (a miniONE lab) and Incus 6.0.5, as a normal tenant. The engine pages list what exactly was tested. The Windows builds (arm64, and amd64 under emulation) were run on Windows 11 against the OpenNebula 6.10 lab.
 
 ## Development
 
@@ -133,7 +151,7 @@ make dev-api    # demo engine on :7878
 make dev-web    # Vite on :5173, proxies /api to :7878
 make test       # Go tests and the TypeScript check
 make vulncheck  # govulncheck, failing on anything Lodger reaches except the accepted Incus server advisories
-make dist       # release archives for macOS and Linux in dist/
+make dist       # release archives for macOS, Linux and Windows in dist/
 ./scripts/brew-formula.sh v0.2.2   # the Homebrew formula for a release, for stijnie2210/homebrew-tap
 ```
 
