@@ -163,3 +163,21 @@ func TestStopAndStart(t *testing.T) {
 		t.Errorf("running again: %s", m.Status)
 	}
 }
+
+func TestCustomSize(t *testing.T) {
+	ctx := context.Background()
+	e := New(t.TempDir(), nil)
+	offer, _ := e.Offer(ctx)
+	key := offer.Keys[0].ID
+	m, err := e.Create(ctx, cloud.Spec{Name: "custom-1", ImageID: "2", SizeID: cloud.CustomSizeID, CPU: 3, MemoryMB: 1536, DiskGB: 25, NetworkID: "14", KeyID: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.CPU != 3 || m.MemoryMB != 1536 || m.DiskMB != 25600 {
+		t.Errorf("%+v", m)
+	}
+	var verr cloud.ValidationError
+	if _, err := e.Create(ctx, cloud.Spec{Name: "custom-2", ImageID: "2", SizeID: cloud.CustomSizeID, CPU: 1, MemoryMB: 1024, DiskGB: 1, NetworkID: "14", KeyID: key}); !errors.As(err, &verr) || verr.Field != "disk" {
+		t.Errorf("disk below the image: %v", err)
+	}
+}

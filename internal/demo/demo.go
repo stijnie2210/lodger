@@ -34,10 +34,14 @@ type Engine struct {
 }
 
 var images = []cloud.Image{
-	{ID: "1", Name: "Ubuntu 26.04", Description: "Ubuntu Server LTS", User: "ubuntu", CPU: 1, MemoryMB: 2048, Kind: cloud.KindVM, Usable: true},
-	{ID: "2", Name: "Debian 13", Description: "Debian stable, minimal", User: "debian", CPU: 1, MemoryMB: 1024, Kind: cloud.KindVM, Usable: true},
-	{ID: "3", Name: "Rocky Linux 10", Description: "RHEL-compatible", User: "rocky", CPU: 1, MemoryMB: 2048, Kind: cloud.KindVM, Usable: true},
-	{ID: "4", Name: "Alpine 3.20", Description: "Minimal, no cloud-init", User: "root", CPU: 1, MemoryMB: 512, Kind: cloud.KindContainer, Problem: "This image has no cloud-init, so Lodger can't put your SSH key on it."},
+	{ID: "1", Name: "Ubuntu 26.04", Description: "Ubuntu Server LTS", User: "ubuntu", CPU: 1, MemoryMB: 2048, Kind: cloud.KindVM, Usable: true, Limits: vmLimits(3584)},
+	{ID: "2", Name: "Debian 13", Description: "Debian stable, minimal", User: "debian", CPU: 1, MemoryMB: 1024, Kind: cloud.KindVM, Usable: true, Limits: vmLimits(2048)},
+	{ID: "3", Name: "Rocky Linux 10", Description: "RHEL-compatible", User: "rocky", CPU: 1, MemoryMB: 2048, Kind: cloud.KindVM, Usable: true, Limits: vmLimits(10240)},
+	{ID: "4", Name: "Alpine 3.20", Description: "Minimal, no cloud-init", User: "root", CPU: 1, MemoryMB: 512, Kind: cloud.KindContainer, Problem: "This image has no cloud-init, so Lodger can't put your SSH key on it.", Limits: cloud.Limits{MinCPU: 1, MinMemoryMB: 512, DiskNote: "Disk size can't be set for containers on this storage."}},
+}
+
+func vmLimits(diskMB int) cloud.Limits {
+	return cloud.Limits{MinCPU: 1, MinMemoryMB: 512, MinDiskMB: diskMB, DiskResizable: true}
 }
 
 var networks = []cloud.Network{
@@ -83,7 +87,11 @@ func (e *Engine) add(spec cloud.Spec) *entry {
 			img = i
 		}
 	}
-	size, _ := cloud.SizeByID(spec.SizeID)
+	size, _ := cloud.ResolveSize(spec, img)
+	disk := size.DiskMB
+	if disk == 0 {
+		disk = img.Limits.MinDiskMB
+	}
 	id := strconv.Itoa(e.nextID)
 	e.nextID++
 	m := cloud.Machine{
@@ -91,6 +99,7 @@ func (e *Engine) add(spec cloud.Spec) *entry {
 		Name:     spec.Name,
 		CPU:      size.CPU,
 		MemoryMB: size.MemoryMB,
+		DiskMB:   disk,
 		Image:    img.Name,
 		User:     img.User,
 		Created:  e.now(),

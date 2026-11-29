@@ -44,6 +44,17 @@ type Image struct {
 	Kind        Kind   `json:"kind"`
 	Usable      bool   `json:"usable"`
 	Problem     string `json:"problem,omitempty"`
+	Limits      Limits `json:"limits"`
+}
+
+type Limits struct {
+	MinCPU        int    `json:"minCPU"`
+	MaxCPU        int    `json:"maxCPU"`
+	MinMemoryMB   int    `json:"minMemoryMB"`
+	MaxMemoryMB   int    `json:"maxMemoryMB"`
+	MinDiskMB     int    `json:"minDiskMB"`
+	DiskResizable bool   `json:"diskResizable"`
+	DiskNote      string `json:"diskNote,omitempty"`
 }
 
 type Kind string
@@ -60,6 +71,7 @@ type Size struct {
 	Name     string `json:"name"`
 	CPU      int    `json:"cpu"`
 	MemoryMB int    `json:"memoryMB"`
+	DiskMB   int    `json:"diskMB,omitempty"`
 	Fits     bool   `json:"fits"`
 }
 
@@ -116,6 +128,9 @@ type Spec struct {
 	SizeID    string `json:"sizeId"`
 	NetworkID string `json:"networkId"`
 	KeyID     string `json:"keyId"`
+	CPU       int    `json:"cpu,omitempty"`
+	MemoryMB  int    `json:"memoryMB,omitempty"`
+	DiskGB    int    `json:"diskGB,omitempty"`
 }
 
 type Status string
@@ -146,6 +161,7 @@ type Machine struct {
 	EngineInfo string    `json:"engineInfo"`
 	CPU        int       `json:"cpu"`
 	MemoryMB   int       `json:"memoryMB"`
+	DiskMB     int       `json:"diskMB,omitempty"`
 	Image      string    `json:"image"`
 	User       string    `json:"user"`
 	Addresses  []Address `json:"addresses"`

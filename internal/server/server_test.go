@@ -77,7 +77,7 @@ func TestValidationErrorNamesTheField(t *testing.T) {
 
 func TestUnknownFieldsAndMissingMachine(t *testing.T) {
 	h := newTestServer(t)
-	if rec := do(h, "POST", "/api/machines", `{"name":"a","cpu":64}`, nil); rec.Code != http.StatusBadRequest {
+	if rec := do(h, "POST", "/api/machines", `{"name":"a","gpu":4}`, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("unknown field: %d", rec.Code)
 	}
 	if rec := do(h, "GET", "/api/machines/999999", "", nil); rec.Code != http.StatusNotFound {

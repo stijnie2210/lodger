@@ -27,12 +27,22 @@ func Validate(spec Spec, offer Offer) error {
 	if !img.Usable {
 		return ValidationError{"imageId", img.Problem}
 	}
-	size, ok := SizeByID(spec.SizeID)
-	if !ok {
-		return ValidationError{"sizeId", "Pick one of the sizes."}
+	size, err := ResolveSize(spec, img)
+	if err != nil {
+		return err
 	}
-	if !offer.Quota.CPU.Allows(float64(size.CPU)) || !offer.Quota.MemoryMB.Allows(float64(size.MemoryMB)) {
-		return ValidationError{"sizeId", "This size doesn't fit in what's left of your quota."}
+	field := "sizeId"
+	if size.ID == CustomSizeID {
+		field = "cpu"
+	}
+	if !offer.Quota.CPU.Allows(float64(size.CPU)) {
+		return ValidationError{field, "This doesn't fit in what's left of your CPU quota."}
+	}
+	if size.ID == CustomSizeID {
+		field = "memory"
+	}
+	if !offer.Quota.MemoryMB.Allows(float64(size.MemoryMB)) {
+		return ValidationError{field, "This doesn't fit in what's left of your memory quota."}
 	}
 	if !offer.Quota.VMs.Allows(1) {
 		return ValidationError{"sizeId", "You've reached the maximum number of machines."}
