@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,12 @@ import (
 	"github.com/stijnie2210/lodger/internal/cloud"
 )
 
-func images(pool *tmpl.Pool) []cloud.Image {
+type diskImage struct {
+	sizeMB     int
+	persistent bool
+}
+
+func images(pool *tmpl.Pool, disks map[int]diskImage) []cloud.Image {
 	out := make([]cloud.Image, 0, len(pool.Templates))
 	for _, t := range pool.Templates {
 		desc, _ := t.Template.GetStr("DESCRIPTION")
@@ -32,9 +38,91 @@ func images(pool *tmpl.Pool) []cloud.Image {
 			MemoryMB:    memory(&t.Template),
 			Kind:        cloud.KindVM,
 			Usable:      true,
+			Limits:      limits(&t.Template, disks),
 		})
 	}
 	return out
+}
+
+func firstDiskImage(t *vm.Template) (int, bool) {
+	for _, d := range t.GetDisks() {
+		if id, err := d.GetI(shared.ImageID); err == nil {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+func limits(t *vm.Template, disks map[int]diskImage) cloud.Limits {
+	l := cloud.Limits{MinCPU: 1, MinMemoryMB: 512}
+	if lo, hi, ok := userInputRange(t, "VCPU"); ok {
+		l.MinCPU, l.MaxCPU = max(1, int(math.Ceil(lo))), int(hi)
+	}
+	if lo, hi, ok := userInputRange(t, "MEMORY"); ok {
+		l.MinMemoryMB, l.MaxMemoryMB = max(512, int(lo)), int(hi)
+	}
+	id, ok := firstDiskImage(t)
+	if !ok {
+		l.DiskNote = "This image has no disk Lodger can resize."
+		return l
+	}
+	img, known := disks[id]
+	switch {
+	case !known:
+		l.DiskNote = "Lodger can't read this image's disk, so it can't resize it."
+	case img.persistent:
+		l.DiskNote = "This image is persistent, so its disk can't be resized here."
+	default:
+		l.DiskResizable = true
+		l.MinDiskMB = img.sizeMB
+	}
+	if d := t.GetDisks(); len(d) > 0 {
+		if size, err := d[0].GetI(shared.Size); err == nil && size > l.MinDiskMB {
+			l.MinDiskMB = size
+		}
+	}
+	return l
+}
+
+func userInputRange(t *vm.Template, key string) (float64, float64, bool) {
+	inputs, err := t.GetVector("USER_INPUTS")
+	if err != nil {
+		return 0, 0, false
+	}
+	raw, err := inputs.GetStr(key)
+	if err != nil {
+		return 0, 0, false
+	}
+	parts := strings.Split(raw, "|")
+	if len(parts) < 4 {
+		return 0, 0, false
+	}
+	kind, params := parts[1], parts[3]
+	switch {
+	case strings.HasPrefix(kind, "range"):
+		lo, hi, ok := strings.Cut(params, "..")
+		if !ok {
+			return 0, 0, false
+		}
+		a, err1 := strconv.ParseFloat(strings.TrimSpace(lo), 64)
+		b, err2 := strconv.ParseFloat(strings.TrimSpace(hi), 64)
+		if err1 != nil || err2 != nil {
+			return 0, 0, false
+		}
+		return a, b, true
+	case kind == "list":
+		var vals []float64
+		for _, v := range strings.Split(params, ",") {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+				vals = append(vals, f)
+			}
+		}
+		if len(vals) == 0 {
+			return 0, 0, false
+		}
+		return slices.Min(vals), slices.Max(vals), true
+	}
+	return 0, 0, false
 }
 
 func vcpus(t *vm.Template) int {
@@ -169,6 +257,7 @@ func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed t
 		EngineInfo: strings.Trim(state+" "+lcm, " "),
 		CPU:        vcpus(&v.Template),
 		MemoryMB:   memory(&v.Template),
+		DiskMB:     firstDiskSize(&v.Template),
 		User:       contextValue(&v.Template.Template, "USERNAME"),
 		Created:    time.Unix(int64(v.STime), 0).UTC(),
 		Owner:      v.UName,
@@ -203,6 +292,15 @@ func stampsOf(p cloud.Progress) [4]*time.Time {
 		}
 	}
 	return out
+}
+
+func firstDiskSize(t *vm.Template) int {
+	if d := t.GetDisks(); len(d) > 0 {
+		if size, err := d[0].GetI(shared.Size); err == nil {
+			return size
+		}
+	}
+	return 0
 }
 
 func stage(state, lcm string) int {
@@ -372,6 +470,25 @@ func freeIP(v vn.VirtualNetwork, arID string) (string, error) {
 	return "", fmt.Errorf("network %s has no address range %s", v.Name, arID)
 }
 
+func diskElements(base *vm.Template, sizeMB int) []element {
+	var out []element
+	for i, d := range base.GetDisks() {
+		disk := element{key: "DISK"}
+		for _, p := range d.Pairs {
+			key := strings.ToUpper(p.Key())
+			if !validKey(key) || i == 0 && key == "SIZE" {
+				continue
+			}
+			disk.children = append(disk.children, element{key: key, value: p.Value})
+		}
+		if i == 0 {
+			disk.children = append(disk.children, element{key: "SIZE", value: strconv.Itoa(sizeMB)})
+		}
+		out = append(out, disk)
+	}
+	return out
+}
+
 func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey string) string {
 	nic := element{key: "NIC", children: []element{{key: "NETWORK_ID", value: networkID}}}
 	if ip != "" {
@@ -405,6 +522,9 @@ func extraTemplate(base *vm.Template, size cloud.Size, networkID, ip, sshKey str
 		nic,
 		ctx,
 	}}
+	if size.DiskMB > 0 {
+		root.children = append(root.children, diskElements(base, size.DiskMB)...)
+	}
 	var b strings.Builder
 	writeElement(&b, root)
 	return b.String()

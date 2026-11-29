@@ -16,6 +16,7 @@ import (
 	"github.com/OpenNebula/one/src/oca/go/src/goca"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/parameters"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/shared"
+	tmpl "github.com/OpenNebula/one/src/oca/go/src/goca/schemas/template"
 
 	"github.com/stijnie2210/lodger/internal/cloud"
 )
@@ -112,7 +113,7 @@ func (e *Engine) snapshot(ctx context.Context) (snapshot, error) {
 	}
 
 	s := snapshot{plans: map[string]netPlan{}}
-	s.offer.Images = images(tpls)
+	s.offer.Images = images(tpls, e.diskImages(ctx, tpls))
 	for _, v := range vnets.VirtualNetworks {
 		if len(v.ARs) == 0 {
 			if full, err := e.ctrl.VirtualNetwork(v.ID).InfoContext(ctx, false); err == nil {
@@ -131,6 +132,25 @@ func (e *Engine) snapshot(ctx context.Context) (snapshot, error) {
 	s.offer.Quota = combineQuota(me.QuotasList, me.DefaultUserQuotas, groupQuota, groupDefaults)
 	s.offer.Sizes = cloud.Sizes(s.offer.Quota)
 	return s, nil
+}
+
+func (e *Engine) diskImages(ctx context.Context, tpls *tmpl.Pool) map[int]diskImage {
+	out := map[int]diskImage{}
+	for i := range tpls.Templates {
+		id, ok := firstDiskImage(&tpls.Templates[i].Template)
+		if !ok {
+			continue
+		}
+		if _, done := out[id]; done {
+			continue
+		}
+		img, err := e.ctrl.Image(id).InfoContext(ctx, false)
+		if err != nil {
+			continue
+		}
+		out[id] = diskImage{sizeMB: img.Size, persistent: img.Persistent != nil && *img.Persistent == 1}
+	}
+	return out
 }
 
 func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
@@ -195,7 +215,16 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 	if err != nil {
 		return cloud.Machine{}, fmt.Errorf("reading template %s: %w", spec.ImageID, err)
 	}
-	size, _ := cloud.SizeByID(spec.SizeID)
+	var img cloud.Image
+	for _, i := range s.offer.Images {
+		if i.ID == spec.ImageID {
+			img = i
+		}
+	}
+	size, err := cloud.ResolveSize(spec, img)
+	if err != nil {
+		return cloud.Machine{}, err
+	}
 	key, _ := cloud.KeyByID(s.offer, spec.KeyID)
 	ip := ""
 	if ar := s.plans[spec.NetworkID].arID; ar != "" {

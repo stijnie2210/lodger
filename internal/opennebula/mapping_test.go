@@ -197,7 +197,7 @@ func TestExtraTemplate(t *testing.T) {
 func TestImages(t *testing.T) {
 	var base tmpl.Template
 	load(t, "template.xml", &base)
-	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{base}})
+	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{base}}, map[int]diskImage{77: {sizeMB: 2252}})
 	if len(imgs) != 1 || imgs[0].ID != "210" || imgs[0].User != "ubuntu" || imgs[0].CPU != 1 || imgs[0].MemoryMB != 2048 {
 		t.Errorf("%+v", imgs)
 	}
@@ -285,5 +285,72 @@ func TestWaitsForReportReady(t *testing.T) {
 	xml.Unmarshal(raw, &plain)
 	if m := machine(&plain, nil, "tenant", booted.Add(time.Second), time.Time{}); m.Status != cloud.StatusRunning {
 		t.Errorf("templates without REPORT_READY stay as they were: %s", m.Status)
+	}
+}
+
+func TestLimitsFromTemplate(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+	l := limits(&base.Template, map[int]diskImage{77: {sizeMB: 2252}})
+	if l.MinCPU != 1 || l.MaxCPU != 4 || l.MinMemoryMB != 512 || l.MaxMemoryMB != 8192 {
+		t.Errorf("ranges from USER_INPUTS: %+v", l)
+	}
+	if !l.DiskResizable || l.MinDiskMB != 2252 {
+		t.Errorf("disk: %+v", l)
+	}
+	if p := limits(&base.Template, map[int]diskImage{77: {sizeMB: 2252, persistent: true}}); p.DiskResizable || p.DiskNote == "" {
+		t.Errorf("persistent image: %+v", p)
+	}
+	if u := limits(&base.Template, nil); u.DiskResizable || u.DiskNote == "" {
+		t.Errorf("unreadable image: %+v", u)
+	}
+}
+
+func TestUserInputList(t *testing.T) {
+	var tpl vm.Template
+	inputs := tpl.AddVector("USER_INPUTS")
+	inputs.AddPair("VCPU", "O|list|Cores|2,4,8|2")
+	inputs.AddPair("MEMORY", "M|fixed|| |1024")
+	if lo, hi, ok := userInputRange(&tpl, "VCPU"); !ok || lo != 2 || hi != 8 {
+		t.Errorf("list: %v %v %v", lo, hi, ok)
+	}
+	if _, _, ok := userInputRange(&tpl, "MEMORY"); ok {
+		t.Error("a fixed input is not a range")
+	}
+}
+
+func TestExtraTemplateWithDisk(t *testing.T) {
+	var base tmpl.Template
+	load(t, "template.xml", &base)
+	size := cloud.Size{ID: cloud.CustomSizeID, CPU: 3, MemoryMB: 1536, DiskMB: 20480}
+	out := extraTemplate(&base.Template, size, "12", "", "ssh-ed25519 AAAA me")
+	var parsed dyn.Template
+	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := parsed.GetStr("VCPU"); got != "3" {
+		t.Errorf("VCPU = %q", got)
+	}
+	disks := parsed.GetVectors("DISK")
+	if len(disks) != 1 {
+		t.Fatalf("want the template's disk copied once, got %d: %s", len(disks), out)
+	}
+	if id, _ := disks[0].GetStr("IMAGE_ID"); id != "77" {
+		t.Errorf("IMAGE_ID = %q", id)
+	}
+	if sz, _ := disks[0].GetStr("SIZE"); sz != "20480" {
+		t.Errorf("SIZE = %q", sz)
+	}
+	plain := extraTemplate(&base.Template, cloud.Size{CPU: 1, MemoryMB: 1024}, "12", "", "k")
+	if strings.Contains(plain, "<DISK>") {
+		t.Errorf("without a disk size the template's disk stays untouched: %s", plain)
+	}
+}
+
+func TestMachineDiskSize(t *testing.T) {
+	var v vm.VM
+	load(t, "vm.xml", &v)
+	if m := machine(&v, nil, "tenant", time.Now(), time.Time{}); m.DiskMB != 10240 {
+		t.Errorf("disk: %d", m.DiskMB)
 	}
 }

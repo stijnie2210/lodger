@@ -16,6 +16,10 @@ ufw allow from 10.0.0.0/8 & echo <done>]]></START_SCRIPT>
     <DISK><IMAGE_ID><![CDATA[77]]></IMAGE_ID></DISK>
     <MEMORY><![CDATA[2048]]></MEMORY>
     <NIC><NETWORK_ID><![CDATA[1]]></NETWORK_ID></NIC>
+    <USER_INPUTS>
+      <MEMORY><![CDATA[M|range||512..8192|2048]]></MEMORY>
+      <VCPU><![CDATA[M|range||1..4|1]]></VCPU>
+    </USER_INPUTS>
     <VCPU><![CDATA[1]]></VCPU>
   </TEMPLATE>
 </VMTEMPLATE>
