@@ -167,13 +167,14 @@ function isConfirming(p: RestorePoint, kind: 'restore' | 'delete') {
         </div>
       </li>
     </ul>
-    <p v-else class="muted empty">No restore points yet.</p>
+    <p v-else-if="!machine.restorePointsOff" class="muted empty">No restore points yet.</p>
+    <p v-if="machine.restorePointsOff" class="off">{{ machine.restorePointsOff }}</p>
     <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
     <p v-if="points.length && !readOnly && machine.status !== 'stopped'" id="restore-needs-stop" class="small muted">
       To restore, stop the machine first.
     </p>
 
-    <form v-if="!readOnly" class="add" novalidate @submit.prevent="save">
+    <form v-if="!readOnly && !machine.restorePointsOff" class="add" novalidate @submit.prevent="save">
       <label for="point-name" class="add-label">Save a restore point</label>
       <div class="add-row">
         <input
@@ -222,6 +223,7 @@ function isConfirming(p: RestorePoint, kind: 'restore' | 'delete') {
 .name { font-weight: 700; font-stretch: var(--tight); overflow-wrap: anywhere; }
 .small { font-size: 14px; }
 .empty { padding: 14px 0; border-top: 1px solid var(--rule-soft); border-bottom: 1px solid var(--rule-soft); }
+.off { padding: 14px 0; border-top: 1px solid var(--rule-soft); border-bottom: 1px solid var(--rule-soft); font-weight: 600; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .small-button { min-height: 36px; padding: 0 14px; font-size: 15px; }
 .confirm { display: grid; gap: 8px; flex-basis: 100%; }

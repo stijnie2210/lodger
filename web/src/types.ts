@@ -134,6 +134,7 @@ export interface Machine {
   disks: Disk[]
   restorePoints?: RestorePoint[]
   restorePointMB?: number
+  restorePointsOff?: string
 }
 
 export interface RestorePoint {

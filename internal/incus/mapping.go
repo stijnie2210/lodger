@@ -461,6 +461,12 @@ func restorePointsOf(snaps []api.InstanceSnapshot) []cloud.RestorePoint {
 	return out
 }
 
+const snapshotsBlockedMessage = "Your provider doesn't allow restore points in this project."
+
+func snapshotsBlocked(projectConfig map[string]string) bool {
+	return projectConfig["restricted"] == "true" && projectConfig["restricted.snapshots"] != "allow"
+}
+
 func sameDevices(a, b map[string]map[string]string) bool {
 	return maps.EqualFunc(a, b, func(x, y map[string]string) bool { return maps.Equal(x, y) })
 }

@@ -428,3 +428,21 @@ func TestSameDevices(t *testing.T) {
 		t.Error("a disk added since the restore point makes them differ")
 	}
 }
+
+func TestSnapshotsBlocked(t *testing.T) {
+	cases := []struct {
+		cfg  map[string]string
+		want bool
+	}{
+		{map[string]string{}, false},
+		{map[string]string{"restricted": "true"}, true},
+		{map[string]string{"restricted": "true", "restricted.snapshots": "block"}, true},
+		{map[string]string{"restricted": "true", "restricted.snapshots": "allow"}, false},
+		{map[string]string{"restricted": "false", "restricted.snapshots": "block"}, false},
+	}
+	for _, c := range cases {
+		if got := snapshotsBlocked(c.cfg); got != c.want {
+			t.Errorf("snapshotsBlocked(%v) = %v, want %v", c.cfg, got, c.want)
+		}
+	}
+}

@@ -195,6 +195,7 @@ type Machine struct {
 	Problem    string    `json:"problem,omitempty"`
 	Busy       string    `json:"busy,omitempty"`
 
-	RestorePoints  []RestorePoint `json:"restorePoints"`
-	RestorePointMB int            `json:"restorePointMB,omitempty"`
+	RestorePoints    []RestorePoint `json:"restorePoints"`
+	RestorePointMB   int            `json:"restorePointMB,omitempty"`
+	RestorePointsOff string         `json:"restorePointsOff,omitempty"`
 }

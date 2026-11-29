@@ -38,8 +38,11 @@ type Engine struct {
 
 	mu      sync.Mutex
 	pending map[string]*pendingState
-	inits   map[string]string
-	waiting map[string]bool
+
+	projectAt  time.Time
+	projectOff string
+	inits      map[string]string
+	waiting    map[string]bool
 }
 
 var ErrMissingConfig = errors.New("incus needs -endpoint, -project, -cert, -key and -server-cert")
@@ -195,7 +198,9 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(*inst, e.project, e.pendingFor(id), e.cloudInit(ctx, inst.Instance)), nil
+	m := machine(*inst, e.project, e.pendingFor(id), e.cloudInit(ctx, inst.Instance))
+	m.RestorePointsOff = e.restorePointsOff()
+	return m, nil
 }
 
 func (e *Engine) cloudInit(ctx context.Context, inst api.Instance) string {
@@ -533,6 +538,25 @@ func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 
 const diskOnlyRestore = "instance_snapshot_disk_only_restore"
 
+const projectRecheck = time.Minute
+
+func (e *Engine) restorePointsOff() string {
+	e.mu.Lock()
+	at, off := e.projectAt, e.projectOff
+	e.mu.Unlock()
+	if !at.IsZero() && time.Since(at) < projectRecheck {
+		return off
+	}
+	off = ""
+	if p, _, err := e.client.GetProject(e.project); err == nil && snapshotsBlocked(p.Config) {
+		off = snapshotsBlockedMessage
+	}
+	e.mu.Lock()
+	e.projectAt, e.projectOff = time.Now(), off
+	e.mu.Unlock()
+	return off
+}
+
 func (e *Engine) during(id, task string, run func() error) error {
 	e.mu.Lock()
 	p, had := e.pending[id]
@@ -557,6 +581,9 @@ func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {
 	m, err := e.Machine(ctx, id)
 	if err != nil {
 		return err
+	}
+	if m.RestorePointsOff != "" {
+		return cloud.StateError{Message: m.RestorePointsOff}
 	}
 	if err := cloud.CanSaveRestorePoint(m, cloud.Quota{DiskMB: cloud.Limit{Unlimited: true}}); err != nil {
 		return err
