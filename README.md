@@ -29,8 +29,8 @@ Lodger is for the tenant, not for whoever runs the cloud. It doesn't manage temp
 Download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64), unpack it and try the demo:
 
 ```sh
-tar xzf lodger-v0.2.1-darwin-arm64.tar.gz
-cd lodger-v0.2.1-darwin-arm64
+tar xzf lodger-v0.2.2-darwin-arm64.tar.gz
+cd lodger-v0.2.2-darwin-arm64
 ./lodger -demo
 ```
 
@@ -41,6 +41,12 @@ To check that a download comes from this project (releases from v0.2.1 on are si
 ```sh
 minisign -V -p minisign.pub -m SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+From v0.2.2 on, every archive also has a build attestation from GitHub, which shows it was built by this repository's release workflow from a tagged commit. With the GitHub CLI:
+
+```sh
+gh attestation verify lodger-v0.2.2-darwin-arm64.tar.gz -R stijnie2210/lodger
 ```
 
 On macOS, a file downloaded with a browser is quarantined and the binary isn't signed. Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
