@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Ban, Globe, KeyRound, Lock, RefreshCw } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
@@ -9,6 +9,9 @@ import { refreshOffer, shared } from '../state'
 import type { Network, Size, Spec } from '../types'
 
 const router = useRouter()
+
+onMounted(() => document.documentElement.classList.add('has-bottom-bar'))
+onBeforeUnmount(() => document.documentElement.classList.remove('has-bottom-bar'))
 const namePattern = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 
 const form = reactive<Spec>({ name: '', imageId: '', sizeId: '', networkId: '', keyId: '' })
@@ -502,10 +505,26 @@ async function submit() {
           <button class="button create" type="submit" :disabled="!ready || busy" :aria-describedby="missing ? 'create-missing' : undefined">
             {{ busy ? 'Creating machine…' : 'Create machine' }}
           </button>
-          <p v-if="missing" id="create-missing" class="small missing">{{ missing }}</p>
+          <p v-if="missing" id="create-missing" class="small missing desk-only">{{ missing }}</p>
           <p class="muted small usage">{{ usage }}</p>
         </div>
       </aside>
+
+      <div class="mobile-bar">
+        <div class="bar-text">
+          <p class="bar-name">{{ form.name || 'No name yet' }}</p>
+          <p v-if="missing" id="create-missing-bar" class="small missing">{{ missing }}</p>
+          <p v-else class="small muted">{{ size && size.cpu && size.memoryMB ? sizeText(size.cpu, size.memoryMB) : '' }}</p>
+        </div>
+        <button
+          class="button bar-create"
+          type="submit"
+          :disabled="!ready || busy"
+          :aria-describedby="missing ? 'create-missing-bar' : undefined"
+        >
+          {{ busy ? 'Creating…' : 'Create machine' }}
+        </button>
+      </div>
     </form>
   </div>
 </template>
@@ -633,9 +652,38 @@ legend { padding: 0; margin-bottom: 12px; }
 .usage { margin-top: -6px; }
 .missing { color: var(--route-ink); font-weight: 600; margin-top: -6px; }
 
+.mobile-bar { display: none; }
+
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
   .label-wrap { position: static; }
+  .page { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .create, .desk-only { display: none; }
+  .mobile-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom));
+    background: var(--label);
+    border-top: 2px solid var(--ink);
+  }
+  .bar-text { flex: 1; min-width: 0; }
+  .bar-name {
+    font-weight: 700;
+    font-stretch: var(--narrow);
+    font-size: 18px;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar-text .small { margin-top: 2px; }
+  .bar-create { flex: none; min-height: 48px; }
 }
 @media (max-width: 560px) {
   .custom { grid-template-columns: 1fr; padding: 16px; }

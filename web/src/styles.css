@@ -121,6 +121,10 @@ button, input { font: inherit; color: inherit; }
 }
 .notice svg { color: var(--fail); flex: none; margin-top: 2px; }
 
+@media (max-width: 960px) {
+  html.has-bottom-bar { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
