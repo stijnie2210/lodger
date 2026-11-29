@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Check, Copy, Play, Square, Trash2 } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
-import { ago, reachText, settled, size, stampTime, statusLine } from '../format'
+import { ago, memory, reachText, settled, size, stampTime, statusLine } from '../format'
 import { refreshOffer, shared } from '../state'
 import type { Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
@@ -109,6 +109,13 @@ watch(
 
 const access = computed(() => machine.value?.access)
 
+const diskSummary = computed(() => {
+  const disks = machine.value?.disks ?? []
+  if (disks.length <= 1) return 'its disk'
+  const total = disks.reduce((sum, d) => sum + (d.sizeMB || 0), 0)
+  return total ? `its ${disks.length} disks (${memory(total)})` : `its ${disks.length} disks`
+})
+
 async function copy() {
   const cmd = access.value?.command
   if (!cmd) return
@@ -187,7 +194,7 @@ async function remove() {
         <p v-if="powerError" class="error power-error" role="alert">{{ powerError }}</p>
       </div>
 
-      <div v-if="machine.problem && machine.status !== 'failed'" class="notice stale">
+      <div v-if="machine.problem && machine.status !== 'failed'" class="notice caution stale">
         <AlertTriangle :size="20" aria-hidden="true" />
         <p>{{ machine.problem }}</p>
       </div>
@@ -203,6 +210,7 @@ async function remove() {
       </section>
 
       <div class="grid">
+        <div class="main-col">
         <section class="connect" :class="{ waiting: !access?.ready }" aria-labelledby="connect-title">
           <div class="connect-head">
             <h2 id="connect-title" class="section-title">Connect</h2>
@@ -246,6 +254,8 @@ async function remove() {
             </p>
           </template>
         </section>
+        <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
+        </div>
 
         <section class="plate" aria-labelledby="plate-title">
           <h2 id="plate-title" class="visually-hidden">Details</h2>
@@ -278,11 +288,9 @@ async function remove() {
         </section>
       </div>
 
-      <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
-
       <section class="delete-zone" aria-labelledby="danger-title">
         <h2 id="danger-title" class="section-title">Delete this machine</h2>
-        <p class="muted">Deleting removes the machine and its disk. It can't be undone.</p>
+        <p class="muted">Deleting removes the machine and {{ diskSummary }}. It can't be undone.</p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
         <div v-if="machine.status === 'deleting'" class="muted" role="status">Deleting. You'll go back to your machines once it's gone.</div>
         <div v-else-if="!confirming">
@@ -294,7 +302,7 @@ async function remove() {
           <p id="confirm-text">
             <strong>Delete {{ machine.name }}?</strong>
             <template v-if="!machine.mine"> It belongs to {{ machine.owner || 'someone else' }}, not to you.</template>
-            Its disk goes with it.
+            {{ diskSummary.charAt(0).toUpperCase() + diskSummary.slice(1) }} {{ (machine.disks?.length ?? 0) > 1 ? 'go' : 'goes' }} with it.
           </p>
           <div class="confirm-actions">
             <button id="confirm-delete" class="button danger solid" type="button" :disabled="deleting" @click="remove">
@@ -336,6 +344,8 @@ async function remove() {
   gap: 16px;
   align-items: start;
 }
+.main-col { display: grid; gap: 16px; min-width: 0; }
+.main-col :deep(.disks) { margin-top: 0; }
 
 .connect { background: var(--label); padding: 28px 32px; display: grid; gap: 16px; }
 

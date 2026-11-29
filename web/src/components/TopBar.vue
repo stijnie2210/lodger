@@ -10,7 +10,7 @@ const meters = computed(() => {
   if (!q) return []
   return [
     { label: 'CPU', limit: q.cpu, text: limitText(q.cpu, (n) => String(n)) },
-    { label: 'Memory', limit: q.memoryMB, text: limitText(q.memoryMB, memory) },
+    { label: 'Memory', limit: q.memoryMB, text: limitText(q.memoryMB, (n, scale) => memory(n, scale)) },
   ]
 })
 

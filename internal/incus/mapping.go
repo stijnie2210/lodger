@@ -469,7 +469,6 @@ func disksOf(inst api.Instance) []cloud.Disk {
 		disk.SizeMB, _ = strconv.Atoi(inst.Config[diskKeyPrefix+name])
 		if inst.Type == typeVM {
 			disk.Device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_" + name
-			disk.Note = "Empty and not formatted yet."
 		} else {
 			disk.Device = d["path"]
 			if inst.Config[diskKeyPrefix+name+".enforced"] == "false" {

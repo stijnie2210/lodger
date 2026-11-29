@@ -100,7 +100,6 @@ button, input { font: inherit; color: inherit; }
   white-space: nowrap;
 }
 .button:hover { background: var(--route-button-hover); }
-.button:disabled { background: var(--rule); color: var(--muted); cursor: not-allowed; }
 
 .button.quiet { background: var(--label); color: var(--ink); border-color: var(--ink); }
 .button.quiet:hover { background: var(--hall); }
@@ -109,6 +108,18 @@ button, input { font: inherit; color: inherit; }
 .button.danger:hover { background: var(--fail-wash); }
 .button.danger.solid { background: var(--fail); color: #fff; }
 .button.danger.solid:hover { background: #962019; }
+
+.button:disabled,
+.button:disabled:hover {
+  background: var(--rule);
+  color: var(--muted);
+  border-color: var(--rule);
+  cursor: not-allowed;
+}
+
+input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .notice {
   display: flex;
@@ -120,6 +131,8 @@ button, input { font: inherit; color: inherit; }
   color: var(--ink);
 }
 .notice svg { color: var(--fail); flex: none; margin-top: 2px; }
+.notice.caution { border-color: var(--ink); }
+.notice.caution svg { color: var(--route-ink); }
 
 @media (max-width: 960px) {
   html.has-bottom-bar { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom)); }

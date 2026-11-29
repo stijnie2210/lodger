@@ -65,9 +65,11 @@ func New(home string, now func() time.Time) *Engine {
 		now = time.Now
 	}
 	e := &Engine{now: now, home: home, nextID: 100, nextIP: 10, machines: map[string]*entry{}}
-	e.seed(cloud.Spec{Name: "db-1", ImageID: "3", SizeID: "l", NetworkID: "12"}, 9*24*time.Hour, -1).machine.Owner = "alex"
+	db := e.seed(cloud.Spec{Name: "db-1", ImageID: "3", SizeID: "l", NetworkID: "12"}, 9*24*time.Hour, -1)
+	db.machine.Owner = "alex"
+	db.machine.Problem = "The machine didn't report that it finished booting, so SSH may not work yet."
 	e.seed(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"}, 48*time.Hour, -1)
-	e.seed(cloud.Spec{Name: "ci-runner", ImageID: "1", SizeID: "s", NetworkID: "14"}, 3*time.Hour, cloud.StageBooting)
+	e.seed(cloud.Spec{Name: "ci-runner", ImageID: "1", SizeID: "s", NetworkID: "14"}, 3*time.Hour, cloud.StageBooting).machine.Problem = "The host couldn't start this machine: it ran out of memory while booting."
 	return e
 }
 
@@ -300,7 +302,6 @@ func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
 		SizeMB:    sizeGB * 1024,
 		Removable: true,
 		Device:    "/dev/vd" + string(rune('a'+len(en.disks)+1)),
-		Note:      "Empty and not formatted yet.",
 	})
 	return nil
 }

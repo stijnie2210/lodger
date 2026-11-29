@@ -22,20 +22,20 @@ export function ago(iso: string, now = Date.now()): string {
 
 export function stampTime(iso: string): string {
   const d = new Date(iso)
-  return Date.now() - d.getTime() > 86400_000 ? day.format(d) : clock.format(d)
+  return d.toDateString() === new Date().toDateString() ? clock.format(d) : day.format(d)
 }
 
-export function memory(mb: number): string {
-  return mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`
+export function memory(mb: number, scale = mb): string {
+  return scale >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`
 }
 
 export function size(cpu: number, mb: number): string {
   return `${cpu} CPU, ${memory(mb)}`
 }
 
-export function limitText(l: Limit, unit: (n: number) => string): string {
-  if (l.unlimited) return `${unit(l.used)} used, no limit`
-  return `${unit(l.used)} of ${unit(l.max)}`
+export function limitText(l: Limit, unit: (n: number, scale: number) => string): string {
+  if (l.unlimited) return `${unit(l.used, l.used)} used, no limit`
+  return `${unit(l.used, l.max)} of ${unit(l.max, l.max)}`
 }
 
 export function settled(s: Status): boolean {

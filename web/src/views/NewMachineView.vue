@@ -514,7 +514,10 @@ async function submit() {
         <div class="bar-text">
           <p class="bar-name">{{ form.name || 'No name yet' }}</p>
           <p v-if="missing" id="create-missing-bar" class="small missing">{{ missing }}</p>
-          <p v-else class="small muted">{{ size && size.cpu && size.memoryMB ? sizeText(size.cpu, size.memoryMB) : '' }}</p>
+          <p v-else class="small muted">
+            {{ size && size.cpu && size.memoryMB ? sizeText(size.cpu, size.memoryMB) : ''
+            }}<template v-if="isCustom && customSize.diskMB">, {{ memory(customSize.diskMB) }} disk</template>
+          </p>
         </div>
         <button
           class="button bar-create"

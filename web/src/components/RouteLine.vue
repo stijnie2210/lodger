@@ -11,17 +11,29 @@ const props = withDefaults(
 
 const active = computed(() => props.status === 'queued' || props.status === 'starting')
 
-type StopState = 'done' | 'now' | 'failed' | 'ahead'
+type StopState = 'done' | 'now' | 'failed' | 'ahead' | 'off'
+
+const off = computed(() => props.status === 'stopped' || props.status === 'stopping')
 
 function state(i: number): StopState {
   const p = props.progress
+  if (off.value && i === p.stages.length - 1) return 'off'
   if (i < p.current) return 'done'
   if (i > p.current) return 'ahead'
   if (p.failed) return 'failed'
   return active.value ? 'now' : 'done'
 }
 
-const describe: Record<StopState, string> = { done: 'done', now: 'in progress', failed: 'failed', ahead: 'not yet' }
+const describe: Record<StopState, string> = { done: 'done', now: 'in progress', failed: 'failed', ahead: 'not yet', off: 'now' }
+
+function stopLabel(i: number, text: string): string {
+  if (state(i) !== 'off') return text
+  return props.status === 'stopping' ? 'Stopping' : 'Stopped'
+}
+
+function legBroken(i: number): boolean {
+  return state(i + 1) === 'off'
+}
 
 const fresh = ref(new Set<number>())
 let timer: number | undefined
@@ -50,14 +62,14 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     <li
       v-for="(s, i) in progress.stages"
       :key="s.label"
-      :class="[state(i), { fresh: fresh.has(i) }]"
+      :class="[state(i), { fresh: fresh.has(i), 'leg-off': legBroken(i) }]"
       :aria-current="state(i) === 'now' ? 'step' : undefined"
     >
       <span class="stop" aria-hidden="true">
         <X v-if="state(i) === 'failed'" :size="full ? 14 : 10" :stroke-width="3" />
       </span>
       <span :class="full ? 'text' : 'visually-hidden'">
-        <span class="label">{{ s.label }}</span>
+        <span class="label">{{ stopLabel(i, s.label) }}</span>
         <span class="visually-hidden">, {{ describe[state(i)] }}</span>
         <time v-if="s.at && full" class="mono" :datetime="s.at">{{ stampTime(s.at) }}</time>
         <span v-if="full && notes[i]" class="note">{{ notes[i] }}</span>
@@ -90,7 +102,7 @@ li:not(:last-child)::after {
   height: var(--line);
   background: var(--ink);
 }
-li.now::after, li.failed::after, li.ahead::after {
+li.now::after, li.failed::after, li.ahead::after, li.leg-off::after {
   background: repeating-linear-gradient(90deg, var(--ahead) 0 6px, transparent 6px 12px);
 }
 
@@ -110,10 +122,12 @@ li.now::after, li.failed::after, li.ahead::after {
 .now .stop { border: 3px solid var(--route); box-shadow: 0 0 0 5px var(--halo); }
 .failed .stop { background: var(--fail); border-color: var(--fail); }
 .ahead .stop { border-color: var(--ahead); }
+.off .stop { border-color: var(--ink); }
 
 .text { display: flex; flex-direction: column; margin-top: 10px; padding-right: 12px; }
 .label { font-weight: 600; font-stretch: var(--tight); line-height: 1.25; }
 .ahead .label { color: var(--muted); font-weight: 500; }
+.off time { display: none; }
 .failed .label { color: var(--fail); }
 .now .label { color: var(--route-ink); }
 time { font-size: 14px; color: var(--muted); margin-top: 2px; }
@@ -142,7 +156,7 @@ time { font-size: 14px; color: var(--muted); margin-top: 2px; }
     width: var(--line);
     height: auto;
   }
-  .full li.now::after, .full li.failed::after, .full li.ahead::after {
+  .full li.now::after, .full li.failed::after, .full li.ahead::after, .full li.leg-off::after {
     background: repeating-linear-gradient(180deg, var(--ahead) 0 6px, transparent 6px 12px);
   }
   .full .text { margin-top: 0; }
