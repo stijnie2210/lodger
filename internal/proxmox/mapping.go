@@ -248,14 +248,19 @@ func image(r resource, cfg vmConfig) cloud.Image {
 	return img
 }
 
-func images(resources []resource, configs map[int]vmConfig) []cloud.Image {
+func images(resources []resource, configs map[int]vmConfig, pool string) []cloud.Image {
 	out := []cloud.Image{}
 	for _, r := range resources {
 		cfg, ok := configs[r.VMID]
 		if r.Type != "qemu" || r.Template != 1 || !ok {
 			continue
 		}
-		out = append(out, image(r, cfg))
+		img := image(r, cfg)
+		if from, ok := savedFrom(cfg.str("description")); ok && r.Pool == pool {
+			img.SavedFrom = from
+			img.Deletable = true
+		}
+		out = append(out, img)
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out
@@ -386,6 +391,33 @@ var imageMarkerPattern = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(imageMark
 
 func imageNote(img cloud.Image, at time.Time) string {
 	return fmt.Sprintf("%s%s (template %s) on %s", imageMarker, img.Name, img.ID, at.UTC().Format(time.RFC3339))
+}
+
+const savedMarker = "Saved with Lodger from "
+
+var savedMarkerPattern = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(savedMarker) + `(.+) on [0-9TZ:-]+\s*$`)
+
+func savedNote(machine string, at time.Time) string {
+	return fmt.Sprintf("%s%s on %s", savedMarker, machine, at.UTC().Format(time.RFC3339))
+}
+
+func savedFrom(description string) (string, bool) {
+	m := savedMarkerPattern.FindStringSubmatch(description)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+func dataDisks(cfg vmConfig) []string {
+	boot := bootDisk(cfg)
+	var out []string
+	for _, k := range diskKeys(cfg) {
+		if k != boot {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 type note struct {

@@ -36,11 +36,15 @@ type Engine struct {
 
 	mu      sync.Mutex
 	pending map[int]*pendingState
+	fresh   map[int]time.Time
 }
 
 var ErrMissingConfig = errors.New("proxmox needs -endpoint, -pool and -auth (a file with your API token)")
 
-const taskTimeout = 20 * time.Minute
+const (
+	taskTimeout = 20 * time.Minute
+	freshFor    = time.Minute
+)
 
 func New(ctx context.Context, cfg Config) (*Engine, error) {
 	if cfg.Endpoint == "" || cfg.Pool == "" || cfg.TokenFile == "" {
@@ -91,6 +95,7 @@ func New(ctx context.Context, cfg Config) (*Engine, error) {
 		log:     logger,
 		version: version.Version,
 		pending: map[int]*pendingState{},
+		fresh:   map[int]time.Time{},
 	}, nil
 }
 
@@ -176,6 +181,17 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 	if err != nil {
 		return cloud.Offer{}, err
 	}
+	e.mu.Lock()
+	for i, r := range res {
+		if at, ok := e.fresh[r.VMID]; ok {
+			if r.Template == 1 || time.Since(at) > freshFor {
+				delete(e.fresh, r.VMID)
+			} else {
+				res[i].Template = 1
+			}
+		}
+	}
+	e.mu.Unlock()
 	configs := map[int]vmConfig{}
 	for _, r := range res {
 		if r.Type != "qemu" || r.Template != 1 {
@@ -190,7 +206,7 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 		return cloud.Offer{}, err
 	}
 	o := cloud.Offer{
-		Images:   images(res, configs),
+		Images:   images(res, configs, e.pool),
 		Networks: e.networks(ctx, p),
 		Keys:     cloud.LocalKeys(e.home),
 		Quota:    usage(e.mine(res)),
@@ -281,7 +297,11 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	for _, r := range e.mine(res) {
 		seen[r.VMID] = true
 		r = e.current(ctx, r)
-		out = append(out, machine(r, e.observe(ctx, r, ipam), e.pool, e.pendingFor(r.VMID), now))
+		o := e.observe(ctx, r, ipam)
+		if _, saving := savedFrom(o.cfg.str("description")); saving {
+			continue
+		}
+		out = append(out, machine(r, o, e.pool, e.pendingFor(r.VMID), now))
 	}
 	e.mu.Lock()
 	for id, p := range e.pending {
@@ -321,7 +341,11 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(r, e.observe(ctx, r, e.ipam(ctx)), e.pool, e.pendingFor(vmid), time.Now()), nil
+	o := e.observe(ctx, r, e.ipam(ctx))
+	if _, saving := savedFrom(o.cfg.str("description")); saving {
+		return cloud.Machine{}, fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	return machine(r, o, e.pool, e.pendingFor(vmid), time.Now()), nil
 }
 
 func (e *Engine) waitTask(ctx context.Context, node, upid string) error {
@@ -831,11 +855,122 @@ func (e *Engine) DeleteRestorePoint(ctx context.Context, id, restorePointID stri
 }
 
 func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
-	return cloud.StateError{Message: notYet}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanSaveImage(m, offer.Quota); err != nil {
+		return err
+	}
+	now := time.Now()
+	name, err = cloud.SavedImageName(name, m, now)
+	if err != nil {
+		return err
+	}
+	for _, img := range offer.Images {
+		if img.Name == name {
+			return cloud.ValidationError{Field: "name", Message: "There's already an image with that name."}
+		}
+	}
+	p, err := e.poolInfo(ctx)
+	if err != nil {
+		return err
+	}
+	store, ok := storageOf(p)
+	if !ok {
+		return cloud.StateError{Message: "Your pool has no storage for machine disks. Ask your provider to add one."}
+	}
+	var next string
+	if err := e.c.get(ctx, "/cluster/nextid", nil, &next); err != nil {
+		return fmt.Errorf("finding a free ID for the image: %w", err)
+	}
+	newID, err := strconv.Atoi(next)
+	if err != nil {
+		return fmt.Errorf("Proxmox gave an unexpected ID %q", next)
+	}
+	return e.during(ctx, id, "Saving as an image", func(bctx context.Context, r resource) error {
+		clone := url.Values{
+			"newid":       {strconv.Itoa(newID)},
+			"name":        {name},
+			"pool":        {e.pool},
+			"full":        {"1"},
+			"storage":     {store.storage},
+			"description": {savedNote(m.Name, now)},
+		}
+		if fileStorage(store.plugin) {
+			clone.Set("format", "qcow2")
+		}
+		if err := e.run(bctx, http.MethodPost, r.Node, vmPath(r.Node, r.VMID)+"/clone", clone); err != nil {
+			return fmt.Errorf("copying the machine: %w", err)
+		}
+		path := vmPath(r.Node, newID)
+		cleanUp := func(cause error) error {
+			_ = e.run(context.Background(), http.MethodDelete, r.Node, path, url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}})
+			return cause
+		}
+		cfg, err := e.config(bctx, resource{Node: r.Node, VMID: newID})
+		if err != nil {
+			return cleanUp(err)
+		}
+		drop := dataDisks(cfg)
+		if cfg.str("sshkeys") != "" {
+			drop = append(drop, "sshkeys")
+		}
+		if len(drop) > 0 {
+			if err := e.run(bctx, http.MethodPut, r.Node, path+"/config", url.Values{"delete": {strings.Join(drop, ",")}}); err != nil {
+				return cleanUp(fmt.Errorf("leaving out the data disks: %w", err))
+			}
+			after, err := e.config(bctx, resource{Node: r.Node, VMID: newID})
+			if err != nil {
+				return cleanUp(err)
+			}
+			var unused []string
+			for k := range after {
+				if strings.HasPrefix(k, "unused") {
+					unused = append(unused, k)
+				}
+			}
+			if len(unused) > 0 {
+				if err := e.run(bctx, http.MethodPut, r.Node, path+"/config", url.Values{"delete": {strings.Join(sortedStrings(unused), ",")}}); err != nil {
+					return cleanUp(fmt.Errorf("deleting the copies of the data disks: %w", err))
+				}
+			}
+		}
+		if err := e.run(bctx, http.MethodPost, r.Node, path+"/template", nil); err != nil {
+			return cleanUp(fmt.Errorf("turning the copy into an image: %w", err))
+		}
+		e.mu.Lock()
+		e.fresh[newID] = time.Now()
+		e.mu.Unlock()
+		return nil
+	})
 }
 
 func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
-	return cloud.StateError{Message: notYet}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.SavedImageFor(offer, imageID); err != nil {
+		return err
+	}
+	res, err := e.resources(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range res {
+		if strconv.Itoa(r.VMID) == imageID && r.Template == 1 && r.Pool == e.pool {
+			if err := e.run(ctx, http.MethodDelete, r.Node, vmPath(r.Node, r.VMID), url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}}); err != nil {
+				return fmt.Errorf("deleting image %s: %w", imageID, err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", cloud.ErrImageNotFound, imageID)
 }
 
 func (e *Engine) ImportImage(ctx context.Context, spec cloud.ImportSpec) error {

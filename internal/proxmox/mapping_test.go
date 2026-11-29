@@ -46,7 +46,7 @@ func TestImagesOnlyTemplates(t *testing.T) {
 		{Type: "qemu", VMID: 100, Name: "web", Template: 0},
 		{Type: "lxc", VMID: 200, Name: "ct", Template: 1},
 	}
-	got := images(res, map[int]vmConfig{9000: cfg(t, templateConfig), 100: cfg(t, templateConfig), 200: cfg(t, templateConfig)})
+	got := images(res, map[int]vmConfig{9000: cfg(t, templateConfig), 100: cfg(t, templateConfig), 200: cfg(t, templateConfig)}, "acme")
 	if len(got) != 1 || got[0].ID != "9000" {
 		t.Errorf("images = %+v", got)
 	}
@@ -54,7 +54,7 @@ func TestImagesOnlyTemplates(t *testing.T) {
 
 func TestEmptyListsAreNotNull(t *testing.T) {
 	for name, v := range map[string]any{
-		"images":    images(nil, nil),
+		"images":    images(nil, nil, "acme"),
 		"addresses": addresses(nil, ""),
 		"disks":     disksOf(vmConfig{}),
 		"pending":   pendingMachine(101, "acme", &pendingState{creating: true, name: "db"}),
@@ -303,5 +303,40 @@ func TestDiskChanges(t *testing.T) {
 	}
 	if diskSpec("local", "dir", 10) != "local:10,format=qcow2" || diskSpec("local-lvm", "lvmthin", 10) != "local-lvm:10" {
 		t.Error("diskSpec")
+	}
+}
+
+func TestSavedImages(t *testing.T) {
+	at := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	note := savedNote("web", at)
+	if from, ok := savedFrom(note); !ok || from != "web" {
+		t.Errorf("savedFrom(%q) = %q, %v", note, from, ok)
+	}
+	if _, ok := savedFrom("Created with Lodger from debian-13 (template 9000) on 2026-11-30T09:00:00Z"); ok {
+		t.Error("a machine's note isn't a saved image")
+	}
+	saved := cfg(t, `{"boot":"order=scsi0","scsi0":"local:102/base-102-disk-0.qcow2,size=3G","ide2":"local:102/vm-102-cloudinit.qcow2,media=cdrom","ciuser":"debian","description":"`+note+`","template":1}`)
+	res := []resource{
+		{Type: "qemu", VMID: 9000, Name: "debian-13", Template: 1, Pool: "templates"},
+		{Type: "qemu", VMID: 102, Name: "web-image", Template: 1, Pool: "acme"},
+		{Type: "qemu", VMID: 103, Name: "other-image", Template: 1, Pool: "other"},
+	}
+	got := images(res, map[int]vmConfig{9000: cfg(t, templateConfig), 102: saved, 103: saved}, "acme")
+	byID := map[string]cloud.Image{}
+	for _, img := range got {
+		byID[img.ID] = img
+	}
+	if byID["9000"].Deletable || byID["9000"].SavedFrom != "" {
+		t.Errorf("the provider's template isn't ours to delete: %+v", byID["9000"])
+	}
+	if !byID["102"].Deletable || byID["102"].SavedFrom != "web" || !byID["102"].Usable {
+		t.Errorf("an image saved in our pool can be deleted: %+v", byID["102"])
+	}
+	if byID["103"].Deletable {
+		t.Errorf("an image saved in another pool isn't ours: %+v", byID["103"])
+	}
+	c := cfg(t, `{"boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.qcow2,size=3G","scsi1":"local:100/vm-100-disk-1.qcow2,size=2G","scsi2":"local:100/vm-100-disk-2.qcow2,size=1G","ide2":"local:100/vm-100-cloudinit.qcow2,media=cdrom"}`)
+	if d := dataDisks(c); len(d) != 2 || d[0] != "scsi1" || d[1] != "scsi2" {
+		t.Errorf("dataDisks = %v", d)
 	}
 }
