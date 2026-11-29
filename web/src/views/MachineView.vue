@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertTriangle, ArrowLeft, Check, Copy, Trash2 } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, Check, Copy, Play, Square, Trash2 } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
 import { ago, reachText, settled, size, stampTime, statusLine } from '../format'
 import { refreshOffer, shared } from '../state'
@@ -26,6 +26,34 @@ const deleting = ref(false)
 const confirming = ref(false)
 const deleteError = ref('')
 const copied = ref(false)
+const powering = ref(false)
+const powerError = ref('')
+
+const powerAction = computed(() => {
+  const s = machine.value?.status
+  if (s === 'running') return { kind: 'stop' as const, label: 'Stop machine', busy: 'Stopping…' }
+  if (s === 'stopped') return { kind: 'start' as const, label: 'Start machine', busy: 'Starting…' }
+  if (s === 'stopping') return { kind: 'stop' as const, label: 'Stopping…', busy: 'Stopping…', disabled: true }
+  if (s === 'starting' && powering.value) return { kind: 'start' as const, label: 'Starting…', busy: 'Starting…', disabled: true }
+  return null
+})
+
+async function power() {
+  const m = machine.value
+  const action = powerAction.value
+  if (!m || !action || action.disabled) return
+  powering.value = true
+  powerError.value = ''
+  try {
+    await (action.kind === 'stop' ? api.stop(m.id) : api.start(m.id))
+    announcement.value = action.kind === 'stop' ? `Stopping ${m.name}.` : `Starting ${m.name}.`
+    poll.now()
+  } catch (e) {
+    powerError.value = e instanceof ApiError ? e.message : String(e)
+  } finally {
+    window.setTimeout(() => (powering.value = false), 3000)
+  }
+}
 
 const poll = usePoll(async () => {
   try {
@@ -142,6 +170,20 @@ async function remove() {
       <div class="head">
         <h1 class="title name">{{ machine.name }}</h1>
         <StatusLine :machine="machine" :now="now" class="status" />
+        <div v-if="powerAction" class="power">
+          <button
+            type="button"
+            class="button"
+            :class="{ quiet: powerAction.kind === 'stop' }"
+            :disabled="powerAction.disabled || powering"
+            @click="power"
+          >
+            <Square v-if="powerAction.kind === 'stop'" :size="16" aria-hidden="true" />
+            <Play v-else :size="18" aria-hidden="true" />
+            {{ powering ? powerAction.busy : powerAction.label }}
+          </button>
+        </div>
+        <p v-if="powerError" class="error power-error" role="alert">{{ powerError }}</p>
       </div>
 
       <div v-if="machine.problem && machine.status !== 'failed'" class="notice stale">
@@ -196,7 +238,12 @@ async function remove() {
             </div>
             <p class="hint">{{ access.hint }}</p>
           </template>
-          <p v-else-if="machine.status !== 'failed'" class="hint">{{ access?.hint }}</p>
+          <template v-else-if="machine.status !== 'failed'">
+            <p class="hint">{{ access?.hint }}</p>
+            <p v-if="machine.status === 'stopped' || machine.status === 'stopping'" class="hint muted">
+              A stopped machine still counts toward your quota.
+            </p>
+          </template>
         </section>
 
         <section class="plate" aria-labelledby="plate-title">
@@ -271,6 +318,8 @@ async function remove() {
 .back:hover { color: var(--ink); text-decoration: underline; }
 
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin-bottom: 28px; }
+.power { margin-left: auto; align-self: center; }
+.power-error { flex-basis: 100%; }
 .name { overflow-wrap: anywhere; }
 .status { font-size: 18px; }
 
@@ -363,6 +412,7 @@ async function remove() {
   .grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
+  .power { margin-left: 0; }
   .page { padding-top: 24px; }
   .route-card, .connect { padding: 20px 16px; }
   .plate { padding: 4px 16px; }

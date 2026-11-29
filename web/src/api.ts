@@ -38,4 +38,6 @@ export const api = {
   machine: (id: string) => request<Machine>('GET', `/api/machines/${encodeURIComponent(id)}`),
   create: (spec: Spec) => request<Machine>('POST', '/api/machines', spec),
   remove: (id: string) => request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}`),
+  stop: (id: string) => request<void>('POST', `/api/machines/${encodeURIComponent(id)}/stop`),
+  start: (id: string) => request<void>('POST', `/api/machines/${encodeURIComponent(id)}/start`),
 }
