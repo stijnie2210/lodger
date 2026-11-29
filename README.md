@@ -65,7 +65,7 @@ nano ~/.one/one_auth
 
 Lodger prints a link like `http://127.0.0.1:7878/#token=…`; open it once and your browser stays let in (see [Security](#security)).
 
-`-endpoint` is your provider's XML-RPC address; it's required, and Lodger ignores `ONE_XMLRPC` on purpose, so a variable you exported for the CLI never points it at a cloud you didn't name. `-auth` reads the login from another file (default `$ONE_AUTH`, else `~/.one/one_auth`). Lodger logs the OpenNebula version it connected to. It has been tested with OpenNebula 6.10.
+`-endpoint` is your provider's XML-RPC address; it's required, and Lodger ignores `ONE_XMLRPC` on purpose, so a variable you exported for the CLI never points it at a cloud you didn't name. `-auth` reads the login from another file (default `$ONE_AUTH`, else `~/.one/one_auth`). Lodger logs the OpenNebula version it connected to. It has been tested with OpenNebula 6.10 and 7.4.
 
 How it works, the OpenNebula quirks it handles and what has been tested: [docs/opennebula.md](docs/opennebula.md).
 
@@ -115,7 +115,7 @@ Some changes need Lodger to stay connected while they run: resizing a running ma
 
 ## Status
 
-Early. Everything works against the built-in demo engine and has been run against OpenNebula 6.10 (a miniONE lab and a provider's 6.10.5 with Ceph and Open vSwitch) and Incus 6.0.5, as a normal tenant. The engine pages list what exactly was tested.
+Early. Everything works against the built-in demo engine and has been run against OpenNebula 6.10 (a miniONE lab and a provider's 6.10.5 with Ceph and Open vSwitch), OpenNebula 7.4 (a miniONE lab) and Incus 6.0.5, as a normal tenant. The engine pages list what exactly was tested.
 
 ## Development
 

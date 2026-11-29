@@ -40,3 +40,18 @@ Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 2
 - [x] saving a stopped machine as an image as a normal user (disk-saveas, a few seconds for 512 MB on qcow2), two machines made from it with the source's files, their own hostname and address, and deleting the image refused while they used it
 - [x] restore points as a normal user: disk snapshots while running (qcow2, about 2 seconds), revert while powered off with the file contents back as they were, and delete; each snapshot counted 512 MB (the root disk) toward `SYSTEM_DISK_SIZE`
 - [x] quota values `-1` (use the default quota) and `-2` (unlimited) are resolved as assumed, and the tightest of user and group wins (tested with a group CPU of `-1` against a default of 5, a group memory of `-2`, and a user limit of 2 machines under a group limit of 6)
+
+### OpenNebula 7.4
+
+Checked on 2026-11-29 against OpenNebula 7.4.1 (miniONE 7.4.2 in an Ubuntu 24.04 VM) as a normal user in a group with a quota, with the same build and no changes to Lodger:
+
+- [x] images, networks and quota; the MAC-only network struck through, and a machine on a network whose first range is MAC-only got an IP from the second range
+- [x] three simultaneous creates on that network got three different addresses
+- [x] waiting for `READY=YES` through OneGate (about 13 seconds after RUNNING), ssh with the chosen key, stop and start
+- [x] custom CPU, memory and a bigger first disk (2 CPU, 1.5 GB and 3 GB in the guest)
+- [x] resize while running and while stopped, seen in the guest
+- [x] attaching and detaching a volatile disk (`/dev/vdb`)
+- [x] restore points: saved while running, refused while running, restored while powered off with the file contents back; a snapshot counted the root disk toward `SYSTEM_DISK_SIZE`, as on 6.10
+- [x] saving a stopped machine as an image, a machine made from it, and deleting the image refused while it was in use
+- [x] importing Ubuntu 24.04 from a URL and logging in as `ubuntu`, with cloud-init's OpenNebula datasource
+
