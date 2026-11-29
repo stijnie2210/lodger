@@ -66,7 +66,31 @@ func imageName(img api.Image) string {
 	return img.Fingerprint
 }
 
-func images(list []api.Image) []cloud.Image {
+type storage struct {
+	pool   string
+	driver string
+}
+
+const vmRootDefaultMB = 10240
+
+func imageLimits(kind cloud.Kind, st storage) cloud.Limits {
+	l := cloud.Limits{MinCPU: 1, MinMemoryMB: 512}
+	switch {
+	case st.pool == "":
+		l.DiskNote = "Lodger can't see which storage your project uses, so it can't size the disk."
+	case kind == cloud.KindVM:
+		l.DiskResizable = true
+		l.MinDiskMB = vmRootDefaultMB
+	case st.driver == "dir":
+		l.DiskNote = "Incus can't limit a container's disk on the " + st.pool + " storage pool, which uses the dir driver."
+	default:
+		l.DiskResizable = true
+		l.MinDiskMB = 1024
+	}
+	return l
+}
+
+func images(list []api.Image, st storage) []cloud.Image {
 	out := make([]cloud.Image, 0, len(list))
 	for _, img := range list {
 		desc := img.Properties["description"]
@@ -80,6 +104,7 @@ func images(list []api.Image) []cloud.Image {
 			User:        defaultUser(img.Properties["os"]),
 			Kind:        kindOf(img.Type),
 			Usable:      hasCloudInit(img.Properties),
+			Limits:      imageLimits(kindOf(img.Type), st),
 		}
 		if !i.Usable {
 			i.Problem = "This image has no cloud-init, so Lodger can't put your SSH key on it. Use a cloud variant of it."
@@ -334,6 +359,7 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 		m.User = defaultUser(configValue(inst.Instance, "image.os"))
 	}
 	m.CPU, _ = strconv.Atoi(configValue(inst.Instance, "limits.cpu"))
+	m.DiskMB = parseMemoryMB(inst.ExpandedDevices["root"]["size"])
 	m.MemoryMB = parseMemoryMB(configValue(inst.Instance, "limits.memory"))
 
 	var stamps [4]*time.Time
@@ -435,10 +461,16 @@ func cloudInit(user, key string) (string, error) {
 	return "#cloud-config\n" + string(body) + "\n", nil
 }
 
-func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.Size, key string) (api.InstancesPost, error) {
+func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.Size, key, pool string) (api.InstancesPost, error) {
 	userData, err := cloudInit(img.User, key)
 	if err != nil {
 		return api.InstancesPost{}, err
+	}
+	devices := map[string]map[string]string{
+		"eth0": {"type": "nic", "name": "eth0", "network": spec.NetworkID},
+	}
+	if size.DiskMB > 0 {
+		devices["root"] = map[string]string{"type": "disk", "path": "/", "pool": pool, "size": strconv.Itoa(size.DiskMB) + "MiB"}
 	}
 	t := api.InstanceTypeContainer
 	if imgType == typeVM {
@@ -457,9 +489,7 @@ func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.
 				userDataKey:     userData,
 				loginKey:        img.User,
 			},
-			Devices: map[string]map[string]string{
-				"eth0": {"type": "nic", "name": "eth0", "network": spec.NetworkID},
-			},
+			Devices: devices,
 		},
 	}, nil
 }

@@ -26,7 +26,7 @@ func load(t *testing.T, name string, v any) {
 func TestImages(t *testing.T) {
 	var list []api.Image
 	load(t, "images.json", &list)
-	imgs := images(list)
+	imgs := images(list, storage{pool: "default", driver: "zfs"})
 	if len(imgs) != 3 {
 		t.Fatalf("%+v", imgs)
 	}
@@ -183,7 +183,7 @@ func TestCloudInit(t *testing.T) {
 func TestInstancesPost(t *testing.T) {
 	img := cloud.Image{ID: "a1b2c3", User: "ubuntu", Kind: cloud.KindVM, Usable: true}
 	size, _ := cloud.SizeByID("m")
-	req, err := instancesPost(cloud.Spec{Name: "web-2", NetworkID: "incusbr0"}, img, typeVM, size, "ssh-ed25519 AAAA me")
+	req, err := instancesPost(cloud.Spec{Name: "web-2", NetworkID: "incusbr0"}, img, typeVM, size, "ssh-ed25519 AAAA me", "default")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestInstancesPost(t *testing.T) {
 	if req.Devices["eth0"]["network"] != "incusbr0" || req.Devices["eth0"]["type"] != "nic" {
 		t.Errorf("devices: %+v", req.Devices)
 	}
-	ct, _ := instancesPost(cloud.Spec{Name: "c"}, img, "container", size, "k")
+	ct, _ := instancesPost(cloud.Spec{Name: "c"}, img, "container", size, "k", "default")
 	if ct.Type != api.InstanceTypeContainer {
 		t.Errorf("container type: %s", ct.Type)
 	}
@@ -307,5 +307,49 @@ func TestPowerPending(t *testing.T) {
 	}
 	if m := machine(inst, "acme", &pendingState{since: time.Now(), actionErr: "Stopping failed: timeout"}, initDone); m.Problem != "Stopping failed: timeout" || m.Status != cloud.StatusRunning {
 		t.Errorf("failed stop: %s %q", m.Status, m.Problem)
+	}
+}
+
+func TestImageLimitsByStorage(t *testing.T) {
+	if l := imageLimits(cloud.KindVM, storage{pool: "default", driver: "dir"}); !l.DiskResizable || l.MinDiskMB != 10240 {
+		t.Errorf("vm on dir: %+v", l)
+	}
+	if l := imageLimits(cloud.KindContainer, storage{pool: "default", driver: "dir"}); l.DiskResizable || !strings.Contains(l.DiskNote, "dir driver") {
+		t.Errorf("container on dir: %+v", l)
+	}
+	if l := imageLimits(cloud.KindContainer, storage{pool: "fast", driver: "zfs"}); !l.DiskResizable {
+		t.Errorf("container on zfs: %+v", l)
+	}
+	if l := imageLimits(cloud.KindVM, storage{}); l.DiskResizable || l.DiskNote == "" {
+		t.Errorf("unknown pool: %+v", l)
+	}
+}
+
+func TestCustomDiskDevice(t *testing.T) {
+	img := cloud.Image{ID: "f", User: "ubuntu", Kind: cloud.KindVM, Usable: true}
+	size := cloud.Size{ID: cloud.CustomSizeID, CPU: 3, MemoryMB: 1536, DiskMB: 20480}
+	req, err := instancesPost(cloud.Spec{Name: "big", NetworkID: "incusbr0"}, img, typeVM, size, "k", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := req.Devices["root"]
+	if root["size"] != "20480MiB" || root["pool"] != "default" || root["path"] != "/" || root["type"] != "disk" {
+		t.Errorf("root: %+v", root)
+	}
+	if req.Config["limits.cpu"] != "3" || req.Config["limits.memory"] != "1536MiB" {
+		t.Errorf("limits: %+v", req.Config)
+	}
+	plain, _ := instancesPost(cloud.Spec{Name: "p", NetworkID: "incusbr0"}, img, typeVM, cloud.Size{CPU: 1, MemoryMB: 1024}, "k", "default")
+	if _, ok := plain.Devices["root"]; ok {
+		t.Error("without a disk size the profile's root disk applies")
+	}
+}
+
+func TestMachineDisk(t *testing.T) {
+	var inst api.InstanceFull
+	load(t, "instance_running.json", &inst)
+	inst.ExpandedDevices["root"]["size"] = "20GiB"
+	if m := machine(inst, "acme", nil, initDone); m.DiskMB != 20480 {
+		t.Errorf("disk: %d", m.DiskMB)
 	}
 }

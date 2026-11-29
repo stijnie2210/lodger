@@ -104,6 +104,22 @@ func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
 
 func (e *Engine) Version() string { return e.version }
 
+func (e *Engine) storage() storage {
+	profile, _, err := e.client.GetProfile("default")
+	if err != nil {
+		return storage{}
+	}
+	pool := profile.Devices["root"]["pool"]
+	if pool == "" {
+		return storage{}
+	}
+	st := storage{pool: pool}
+	if p, _, err := e.client.GetStoragePool(pool); err == nil {
+		st.driver = p.Driver
+	}
+	return st
+}
+
 func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 	imgs, err := e.client.GetImages()
 	if err != nil {
@@ -126,7 +142,7 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 		return cloud.Offer{}, fmt.Errorf("reading project %s: %w", e.project, err)
 	}
 	o := cloud.Offer{
-		Images:   images(imgs),
+		Images:   images(imgs, e.storage()),
 		Networks: networks(nets, states),
 		Keys:     cloud.LocalKeys(e.home),
 		Quota:    quota(state),
@@ -275,9 +291,12 @@ func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, er
 	if err != nil {
 		return cloud.Machine{}, fmt.Errorf("reading image: %w", err)
 	}
-	size, _ := cloud.SizeByID(spec.SizeID)
+	size, err := cloud.ResolveSize(spec, img)
+	if err != nil {
+		return cloud.Machine{}, err
+	}
 	key, _ := cloud.KeyByID(offer, spec.KeyID)
-	req, err := instancesPost(spec, img, full.Type, size, key.Public)
+	req, err := instancesPost(spec, img, full.Type, size, key.Public, e.storage().pool)
 	if err != nil {
 		return cloud.Machine{}, err
 	}
