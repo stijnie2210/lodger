@@ -2,7 +2,7 @@
 
 Lodger is a small web UI for people who rent a slice of someone else's cloud. Your provider gives you a group, a quota and API credentials; Lodger runs on your own machine with those credentials and lets you create a machine, follow it while it boots and copy the SSH command to reach it. You don't need to know what a template, a context or an address range is, and your provider doesn't have to install anything.
 
-Engines: OpenNebula and Incus.
+Engines: OpenNebula, Incus and Proxmox VE.
 
 ![A running machine in Lodger: its route from queued to running, the SSH command to copy, its disks and details](docs/screenshots/machine.png)
 
@@ -110,6 +110,21 @@ Your key and an SSH server go in through cloud-init, so use images with cloud-in
 
 How it works, what your provider has to allow (snapshots for restore points, nesting for some containers) and what has been tested: [docs/incus.md](docs/incus.md).
 
+## Use it with Proxmox VE
+
+Lodger works in one resource pool, with an API token your provider made for you (or you made yourself in Proxmox under Datacenter, Permissions, API Tokens). Put the token in a file, readable only by you, as one line `user@realm!tokenid=secret`:
+
+```sh
+./lodger -engine proxmox -endpoint https://pve.example.net:8006 -pool acme \
+  -auth ~/.config/lodger/proxmox.token
+```
+
+If your provider's Proxmox uses its own certificate rather than one from a trusted authority, add `-server-cert` with the certificate your provider gave you (`pve-ssl.pem`), so Lodger knows it talks to the right server.
+
+Images are the templates you may clone; they need a cloud-init drive. Proxmox has no quota per pool, so Lodger shows what you use without a limit. It has been tested with Proxmox VE 9.3.
+
+How it works, what your provider has to set up and what has been tested: [docs/proxmox.md](docs/proxmox.md).
+
 ## Options
 
 | Flag | Default | |
@@ -119,10 +134,12 @@ How it works, what your provider has to allow (snapshots for restore points, nes
 | `-demo` | off | Use the demo engine instead of a cloud |
 | `-version` | | Print the version and exit |
 | `-token-file` | `lodger/token` in your user config folder | Where the token that lets your browser in is kept; created on first start |
-| `-engine` | `opennebula` | `opennebula` or `incus` |
+| `-engine` | `opennebula` | `opennebula`, `incus` or `proxmox` |
 | `-endpoint` | none, required | The cloud's API address |
-| `-auth` | `~/.one/one_auth` | OpenNebula: file with `user:password` |
-| `-project`, `-cert`, `-key`, `-server-cert` | | Incus: your project, client certificate and key, and the server's certificate (PEM) |
+| `-auth` | `~/.one/one_auth` | OpenNebula: file with `user:password`. Proxmox: file with your API token |
+| `-project`, `-cert`, `-key` | | Incus: your project, client certificate and key |
+| `-pool` | | Proxmox: your resource pool |
+| `-server-cert` | | The server's certificate (PEM), so Lodger knows it talks to the right server. Required for Incus; for Proxmox when its certificate isn't from a trusted authority |
 
 Lodger offers the public keys in `~/.ssh/*.pub` and, on OpenNebula, the keys in your OpenNebula profile.
 
@@ -142,7 +159,7 @@ Some changes need Lodger to stay connected while they run: resizing a running ma
 
 ## Status
 
-Early. Everything works against the built-in demo engine and has been run against OpenNebula 6.10 (a miniONE lab and a provider's 6.10.5 with Ceph and Open vSwitch), OpenNebula 7.4 (a miniONE lab) and Incus 6.0.5, as a normal tenant. The engine pages list what exactly was tested. The Windows builds (arm64, and amd64 under emulation) were run on Windows 11 against the OpenNebula 6.10 lab.
+Early. Everything works against the built-in demo engine and has been run against OpenNebula 6.10 (a miniONE lab and a provider's 6.10.5 with Ceph and Open vSwitch), OpenNebula 7.4 (a miniONE lab), Incus 6.0.5 and Proxmox VE 9.3.1 (a lab), as a normal tenant. The engine pages list what exactly was tested. The Windows builds (arm64, and amd64 under emulation) were run on Windows 11 against the OpenNebula 6.10 lab.
 
 ## Development
 
@@ -155,7 +172,7 @@ make dist       # release archives for macOS, Linux and Windows in dist/
 ./scripts/brew-formula.sh v0.3.0   # the Homebrew formula for a release; the release workflow pushes it to stijnie2210/homebrew-tap
 ```
 
-The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
+The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus`, `proxmox` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
 
 ## License
 
