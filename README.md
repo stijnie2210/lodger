@@ -97,7 +97,7 @@ Lodger offers the public keys in `~/.ssh/*.pub` and, on OpenNebula, the keys in 
 
 Lodger acts with your cloud credentials, so its API only answers with a token. On first start Lodger makes a random token, keeps it in a file only you can read, and prints a link with it after `#`, a part of the address browsers never send to a server. Opening that link stores the token for that address in your browser and takes it out of the address bar. Other programs and other users on the same computer can reach the port, but not without the token. The demo needs no token, because it has no cloud login to protect. To log every browser out, delete the token file and restart Lodger.
 
-Keep Lodger on localhost, which is the default: over the network the token travels over plain http.
+Keep Lodger on localhost, which is the default: over the network the token travels over plain http. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Against web pages you visit while Lodger runs, it only answers requests for its own host name (DNS rebinding), refuses writes that come from another site, can't be put in a frame, and loads no scripts or styles from anywhere but itself.
 
