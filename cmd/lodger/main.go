@@ -21,6 +21,8 @@ import (
 	"github.com/stijnie2210/lodger/web"
 )
 
+var version = "dev"
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -39,9 +41,14 @@ func run(log *slog.Logger) error {
 	flag.StringVar(&o.project, "project", "", "Incus: the project to work in")
 	flag.StringVar(&o.cert, "cert", "", "Incus: client certificate (PEM)")
 	flag.StringVar(&o.key, "key", "", "Incus: client key (PEM)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	readOnly := flag.Bool("read-only", false, "only look: refuse to create, stop, start or delete machines and disks")
 	flag.StringVar(&o.serverCert, "server-cert", "", "Incus: the server's certificate (PEM), so Lodger knows it talks to the right server")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("lodger", version)
+		return nil
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -76,7 +83,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	log.Info("Lodger is running", "engine", engine.Info(ctx).Name, "url", "http://"+ln.Addr().String())
+	log.Info("Lodger is running", "version", version, "engine", engine.Info(ctx).Name, "url", "http://"+ln.Addr().String())
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
