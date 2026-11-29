@@ -211,3 +211,97 @@ func TestMachineStatus(t *testing.T) {
 		t.Errorf("pending = %+v", m)
 	}
 }
+
+func TestAddressFromIPAMWithoutAgent(t *testing.T) {
+	now := time.Unix(1795995000, 0)
+	entries := []ipamEntry{
+		{IP: "10.20.0.150", MAC: "BC:24:11:00:00:01", VMID: 100, VNet: "tenant"},
+		{IP: "10.20.0.151", MAC: "BC:24:11:00:00:02", VMID: 101, VNet: "tenant"},
+		{IP: "10.20.0.1", VNet: "tenant"},
+	}
+	noAgent := cfg(t, `{"cores":1,"memory":"1024","ciuser":"debian","net0":"virtio=bc:24:11:00:00:01,bridge=tenant"}`)
+	if mac := macOf(noAgent); mac != "bc:24:11:00:00:01" {
+		t.Fatalf("macOf = %q", mac)
+	}
+	ipam := ipamAddresses(entries, 100, macOf(noAgent))
+	if len(ipam) != 1 || ipam[0].IP != "10.20.0.150" || ipam[0].Network != "tenant" {
+		t.Fatalf("ipam = %+v", ipam)
+	}
+
+	r := resource{Type: "qemu", VMID: 100, Name: "web", Pool: "acme", Status: "running", Uptime: 30}
+	m := machine(r, observed{cfg: noAgent, ipam: ipam}, "acme", nil, now)
+	if m.Status != cloud.StatusRunning || m.Access.Command != "ssh debian@10.20.0.150" || m.Problem != "" {
+		t.Errorf("no agent, IPAM address = %s %q %q", m.Status, m.Access.Command, m.Problem)
+	}
+	if !strings.HasPrefix(m.Access.Hint, firstBootCaution) {
+		t.Errorf("a guessed boot should carry the first-boot caution: %q", m.Access.Hint)
+	}
+
+	withAgent := cfg(t, `{"agent":"1","cores":1,"memory":"1024","ciuser":"debian","net0":"virtio=BC:24:11:00:00:01,bridge=tenant"}`)
+	if m := machine(r, observed{cfg: withAgent, ipam: ipam}, "acme", nil, now); m.Status != cloud.StatusStarting {
+		t.Errorf("an agent that may still come up is waited for at first: %s", m.Status)
+	}
+	r.Uptime = int64((agentGrace + time.Second).Seconds())
+	if m := machine(r, observed{cfg: withAgent, ipam: ipam}, "acme", nil, now); m.Status != cloud.StatusRunning || m.Access.Command == "" {
+		t.Errorf("after the grace period the IPAM address is used: %s", m.Status)
+	}
+
+	r.Uptime = 30
+	if m := machine(r, observed{cfg: noAgent}, "acme", nil, now); m.Status != cloud.StatusRunning || m.Problem == "" || m.Access.Command != "" {
+		t.Errorf("no agent and no IPAM should say why there's no command: %s %q", m.Status, m.Problem)
+	}
+}
+
+func TestRestorePoints(t *testing.T) {
+	var snaps []snapshot
+	json.Unmarshal([]byte(`[{"description":"before-upgrade","name":"lodger20261129T224100","snaptime":1795992060,"vmstate":0},{"description":"","name":"manual","snaptime":1795992000},{"description":"You are here!","name":"current","parent":"manual","running":1}]`), &snaps)
+	rps := restorePointsOf(snaps)
+	if len(rps) != 2 || rps[0].ID != "manual" || rps[0].Name != "manual" || rps[1].Name != "before-upgrade" || rps[1].ID != "lodger20261129T224100" {
+		t.Errorf("restore points = %+v", rps)
+	}
+	at := time.Date(2026, 11, 29, 22, 41, 0, 0, time.UTC)
+	first := snapshotName(at, nil)
+	if first != "lodger20261129T224100" {
+		t.Errorf("snapshotName = %q", first)
+	}
+	if second := snapshotName(at, []cloud.RestorePoint{{ID: first}}); second != first+"_2" {
+		t.Errorf("a taken name gets a suffix: %q", second)
+	}
+	r := resource{Type: "qemu", VMID: 100, Status: "stopped"}
+	m := machine(r, observed{cfg: cfg(t, templateConfig), snapshots: snaps}, "acme", nil, time.Now())
+	if len(m.RestorePoints) != 2 || !m.RestorePointsAll || m.RestorePointsOff != "" {
+		t.Errorf("machine restore points = %+v all=%v off=%q", m.RestorePoints, m.RestorePointsAll, m.RestorePointsOff)
+	}
+	raw := cfg(t, `{"boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.raw,size=3G"}`)
+	if snapshotsOff(raw) == "" || snapshotsOff(cfg(t, templateConfig)) != "" {
+		t.Error("snapshotsOff should only switch off restore points for raw disks")
+	}
+}
+
+func TestDiskChanges(t *testing.T) {
+	c := cfg(t, `{"boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.qcow2,size=3G","scsi1":"local:100/vm-100-disk-1.qcow2,size=2G","ide2":"local:100/vm-100-cloudinit.qcow2,media=cdrom","unused0":"local:100/vm-100-disk-2.qcow2"}`)
+	d := disksOf(c)
+	if len(d) != 2 || d[0].Removable || !d[1].Removable || d[1].Name != "Data disk 1" {
+		t.Errorf("disks = %+v", d)
+	}
+	if nextDataDisk(c) != "scsi2" {
+		t.Errorf("nextDataDisk = %q", nextDataDisk(c))
+	}
+	if unusedKeyFor(c, "local:100/vm-100-disk-2.qcow2") != "unused0" || unusedKeyFor(c, "local:100/vm-100-disk-1.qcow2") != "" {
+		t.Error("unusedKeyFor")
+	}
+	if !usesVolume(c, "local:100/vm-100-disk-1.qcow2") || usesVolume(c, "local:100/vm-100-disk-2.qcow2") {
+		t.Error("usesVolume should only count attached disks")
+	}
+	snap := cfg(t, `{"boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.qcow2,size=3G","scsi1":"local:100/vm-100-disk-1.qcow2,size=2G"}`)
+	if !sameDisks(c, snap) {
+		t.Error("the same disks with other options are the same")
+	}
+	fewer := cfg(t, `{"boot":"order=scsi0","scsi0":"local:100/vm-100-disk-0.qcow2,size=3G"}`)
+	if sameDisks(c, fewer) {
+		t.Error("a removed disk makes them differ")
+	}
+	if diskSpec("local", "dir", 10) != "local:10,format=qcow2" || diskSpec("local-lvm", "lvmthin", 10) != "local-lvm:10" {
+		t.Error("diskSpec")
+	}
+}

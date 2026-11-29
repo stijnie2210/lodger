@@ -200,10 +200,11 @@ func disksOf(cfg vmConfig) []cloud.Disk {
 	boot := bootDisk(cfg)
 	out := []cloud.Disk{}
 	for _, k := range diskKeys(cfg) {
-		d := cloud.Disk{ID: k, Name: k, SizeMB: parseSizeMB(optionValue(cfg.str(k), "size")), Device: k}
+		d := cloud.Disk{ID: k, Name: "Data disk " + strings.TrimLeft(k, "abcdefghijklmnopqrstuvwxyz"), SizeMB: parseSizeMB(optionValue(cfg.str(k), "size")), Device: k, Removable: true}
 		if k == boot {
 			d.Name = "Root disk"
 			d.Root = true
+			d.Removable = false
 		}
 		out = append(out, d)
 	}
@@ -427,12 +428,171 @@ func (p *pendingState) busy() bool {
 	return p.creating || p.deleting || p.stopping || p.starting || p.task != ""
 }
 
-const agentDeadline = 10 * time.Minute
+const (
+	agentDeadline    = 10 * time.Minute
+	agentGrace       = 2 * time.Minute
+	firstBootCaution = "This image doesn't say when its first boot is done, so for the first minutes it may still be installing updates or applying settings."
+)
 
 type observed struct {
 	cfg        vmConfig
 	agentUp    bool
 	interfaces []agentInterface
+	ipam       []cloud.Address
+	snapshots  []snapshot
+}
+
+type snapshot struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Time        int64  `json:"snaptime"`
+}
+
+type ipamEntry struct {
+	IP   string `json:"ip"`
+	MAC  string `json:"mac"`
+	VMID int    `json:"vmid"`
+	VNet string `json:"vnet"`
+}
+
+func ipamAddresses(entries []ipamEntry, vmid int, mac string) []cloud.Address {
+	out := []cloud.Address{}
+	for _, e := range entries {
+		if e.VMID != vmid || (mac != "" && !strings.EqualFold(e.MAC, mac)) {
+			continue
+		}
+		addr, err := netip.ParseAddr(e.IP)
+		if err != nil {
+			continue
+		}
+		v := 4
+		if addr.Is6() {
+			v = 6
+		}
+		out = append(out, cloud.Address{IP: addr.String(), Version: v, Reach: cloud.ReachOf(addr.String()), Network: e.VNet})
+	}
+	return out
+}
+
+func macOf(cfg vmConfig) string {
+	for _, part := range strings.Split(cfg.str("net0"), ",") {
+		if k, v, ok := strings.Cut(part, "="); ok && strings.Count(v, ":") == 5 && k != "bridge" {
+			return v
+		}
+	}
+	return ""
+}
+
+const snapshotPrefix = "lodger"
+
+func restorePointsOf(snaps []snapshot) []cloud.RestorePoint {
+	out := []cloud.RestorePoint{}
+	for _, s := range snaps {
+		if s.Name == "current" {
+			continue
+		}
+		name := strings.TrimSpace(s.Description)
+		if name == "" || strings.Contains(name, "\n") {
+			name = s.Name
+		}
+		out = append(out, cloud.RestorePoint{ID: s.Name, Name: name, Created: time.Unix(s.Time, 0).UTC()})
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Created.Before(out[b].Created) })
+	return out
+}
+
+func snapshotName(now time.Time, taken []cloud.RestorePoint) string {
+	used := map[string]bool{}
+	for _, rp := range taken {
+		used[rp.ID] = true
+	}
+	base := snapshotPrefix + now.UTC().Format("20060102T150405")
+	name := base
+	for i := 2; used[name]; i++ {
+		name = fmt.Sprintf("%s_%d", base, i)
+	}
+	return name
+}
+
+func volumeOf(value string) string {
+	v, _, _ := strings.Cut(value, ",")
+	return v
+}
+
+func volumes(cfg vmConfig) map[string]string {
+	out := map[string]string{}
+	for _, k := range diskKeys(cfg) {
+		out[k] = volumeOf(cfg.str(k))
+	}
+	return out
+}
+
+func sameDisks(a, b vmConfig) bool {
+	va, vb := volumes(a), volumes(b)
+	if len(va) != len(vb) {
+		return false
+	}
+	for k, v := range va {
+		if vb[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func usesVolume(cfg vmConfig, volume string) bool {
+	for _, v := range volumes(cfg) {
+		if v == volume {
+			return true
+		}
+	}
+	return false
+}
+
+func unusedKeyFor(cfg vmConfig, volume string) string {
+	for k := range cfg {
+		if strings.HasPrefix(k, "unused") && volumeOf(cfg.str(k)) == volume {
+			return k
+		}
+	}
+	return ""
+}
+
+const snapshotsOffRaw = "This machine has a disk in a format that can't take snapshots, so Lodger can't save restore points of it."
+
+func snapshotsOff(cfg vmConfig) string {
+	for _, v := range volumes(cfg) {
+		if strings.HasSuffix(v, ".raw") {
+			return snapshotsOffRaw
+		}
+	}
+	return ""
+}
+
+func nextDataDisk(cfg vmConfig) string {
+	for i := 1; i <= 30; i++ {
+		k := "scsi" + strconv.Itoa(i)
+		if _, used := cfg[k]; !used {
+			return k
+		}
+	}
+	return ""
+}
+
+func diskSpec(storage, plugin string, sizeGB int) string {
+	spec := storage + ":" + strconv.Itoa(sizeGB)
+	if fileStorage(plugin) {
+		spec += ",format=qcow2"
+	}
+	return spec
+}
+
+func fileStorage(plugin string) bool {
+	switch plugin {
+	case "dir", "nfs", "cifs", "glusterfs", "cephfs":
+		return true
+	}
+	return false
 }
 
 func machine(r resource, o observed, pool string, p *pendingState, now time.Time) cloud.Machine {
@@ -451,6 +611,9 @@ func machine(r resource, o observed, pool string, p *pendingState, now time.Time
 	}
 	n := noteOf(o.cfg.str("description"))
 	m.Image, m.ImageID, m.Created = n.image, n.imageID, n.created
+	if len(m.Addresses) == 0 && len(o.ipam) > 0 {
+		m.Addresses = o.ipam
+	}
 	if m.Created.IsZero() {
 		m.Created = createdAt(o.cfg)
 	}
@@ -479,6 +642,7 @@ func machine(r resource, o observed, pool string, p *pendingState, now time.Time
 	stamps[cloud.StageQueued] = cloud.Stamp(m.Created)
 	current := cloud.StageQueued
 	failed := false
+	guessed := false
 	started := time.Time{}
 	if r.Status == "running" && r.Uptime > 0 {
 		started = now.Add(-time.Duration(r.Uptime) * time.Second)
@@ -509,18 +673,19 @@ func machine(r resource, o observed, pool string, p *pendingState, now time.Time
 		if _, ok := cloud.BestAddress(m.Addresses); ok {
 			hasAddress = true
 		}
+		up := !started.IsZero() && now.Sub(started) > 0
 		switch {
-		case !agentEnabled(o.cfg):
-			m.Status = cloud.StatusRunning
-			current = cloud.StageRunning
-			m.Problem = "This machine has no QEMU guest agent enabled, so Lodger can't tell when it has booted or see its address."
 		case o.agentUp && hasAddress:
 			m.Status = cloud.StatusRunning
 			current = cloud.StageRunning
-		case !started.IsZero() && now.Sub(started) > agentDeadline:
+		case hasAddress && (!agentEnabled(o.cfg) || (up && now.Sub(started) > agentGrace)):
 			m.Status = cloud.StatusRunning
 			current = cloud.StageRunning
-			m.Problem = "The QEMU guest agent hasn't answered for 10 minutes, so Lodger can't see this machine's address. Its image may lack qemu-guest-agent."
+			guessed = true
+		case !hasAddress && (!agentEnabled(o.cfg) || (up && now.Sub(started) > agentDeadline)):
+			m.Status = cloud.StatusRunning
+			current = cloud.StageRunning
+			m.Problem = "Lodger can't see this machine's address: its image has no QEMU guest agent, and Proxmox doesn't hand it an address from its own IPAM."
 		default:
 			m.Status = cloud.StatusStarting
 			current = cloud.StageBooting
@@ -542,10 +707,14 @@ func machine(r resource, o observed, pool string, p *pendingState, now time.Time
 	if p != nil && p.task != "" {
 		m.Busy = p.task
 	}
-	m.RestorePoints = []cloud.RestorePoint{}
-	m.RestorePointsOff = notYet
+	m.RestorePoints = restorePointsOf(o.snapshots)
+	m.RestorePointsOff = snapshotsOff(o.cfg)
+	m.RestorePointsAll = true
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	m.Access = cloud.AccessFor(m)
+	if guessed && now.Sub(started) < agentDeadline && m.Access.Command != "" {
+		m.Access.Hint = firstBootCaution + " " + m.Access.Hint
+	}
 	return m
 }
 

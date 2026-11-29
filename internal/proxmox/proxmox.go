@@ -215,12 +215,37 @@ func (e *Engine) pendingFor(id int) *pendingState {
 	return nil
 }
 
-func (e *Engine) observe(ctx context.Context, r resource) observed {
+func (e *Engine) ipam(ctx context.Context) []ipamEntry {
+	var entries []ipamEntry
+	if err := e.c.get(ctx, "/cluster/sdn/ipams/pve/status", nil, &entries); err != nil {
+		return nil
+	}
+	return entries
+}
+
+func (e *Engine) current(ctx context.Context, r resource) resource {
+	var live struct {
+		Status string `json:"status"`
+		Uptime int64  `json:"uptime"`
+		Lock   string `json:"lock"`
+	}
+	if err := e.c.get(ctx, vmPath(r.Node, r.VMID)+"/status/current", nil, &live); err != nil || live.Status == "" {
+		return r
+	}
+	r.Status, r.Uptime, r.Lock = live.Status, live.Uptime, live.Lock
+	return r
+}
+
+func (e *Engine) observe(ctx context.Context, r resource, ipam []ipamEntry) observed {
 	cfg, err := e.config(ctx, r)
 	if err != nil {
 		cfg = vmConfig{}
 	}
-	o := observed{cfg: cfg}
+	o := observed{cfg: cfg, ipam: ipamAddresses(ipam, r.VMID, macOf(cfg))}
+	var snaps []snapshot
+	if err := e.c.get(ctx, vmPath(r.Node, r.VMID)+"/snapshot", nil, &snaps); err == nil {
+		o.snapshots = snaps
+	}
 	if r.Status != "running" || !agentEnabled(cfg) {
 		return o
 	}
@@ -250,11 +275,13 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 		return nil, err
 	}
 	now := time.Now()
+	ipam := e.ipam(ctx)
 	seen := map[int]bool{}
 	out := []cloud.Machine{}
 	for _, r := range e.mine(res) {
 		seen[r.VMID] = true
-		out = append(out, machine(r, e.observe(ctx, r), e.pool, e.pendingFor(r.VMID), now))
+		r = e.current(ctx, r)
+		out = append(out, machine(r, e.observe(ctx, r, ipam), e.pool, e.pendingFor(r.VMID), now))
 	}
 	e.mu.Lock()
 	for id, p := range e.pending {
@@ -278,7 +305,7 @@ func (e *Engine) find(ctx context.Context, id string) (resource, int, error) {
 	}
 	for _, r := range e.mine(res) {
 		if r.VMID == vmid {
-			return r, vmid, nil
+			return e.current(ctx, r), vmid, nil
 		}
 	}
 	return resource{}, vmid, fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
@@ -294,7 +321,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(r, e.observe(ctx, r), e.pool, e.pendingFor(vmid), time.Now()), nil
+	return machine(r, e.observe(ctx, r, e.ipam(ctx)), e.pool, e.pendingFor(vmid), time.Now()), nil
 }
 
 func (e *Engine) waitTask(ctx context.Context, node, upid string) error {
@@ -423,14 +450,6 @@ type build struct {
 	size  cloud.Size
 	key   string
 	store target
-}
-
-func fileStorage(plugin string) bool {
-	switch plugin {
-	case "dir", "nfs", "cifs", "glusterfs", "cephfs":
-		return true
-	}
-	return false
 }
 
 func (e *Engine) build(ctx context.Context, b build) error {
@@ -574,28 +593,241 @@ func (e *Engine) remove(ctx context.Context, r resource, p *pendingState) error 
 	return e.run(ctx, http.MethodDelete, r.Node, path, url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}})
 }
 
+func (e *Engine) during(ctx context.Context, id, task string, work func(context.Context, resource) error) error {
+	r, p, err := e.claim(ctx, id, nil, func(p *pendingState) { p.task = task })
+	if err != nil {
+		return err
+	}
+	go func() {
+		bctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
+		defer cancel()
+		e.finish(r.VMID, p, task+" failed: ", work(bctx, r))
+	}()
+	return nil
+}
+
 func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
-	return cloud.StateError{Message: notYet}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanChangeDisksOf(m); err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.ValidateDisk(sizeGB, offer.Quota); err != nil {
+		return err
+	}
+	p, err := e.poolInfo(ctx)
+	if err != nil {
+		return err
+	}
+	store, ok := storageOf(p)
+	if !ok {
+		return cloud.StateError{Message: "Your pool has no storage for machine disks. Ask your provider to add one."}
+	}
+	r, _, err := e.find(ctx, id)
+	if err != nil {
+		return err
+	}
+	cfg, err := e.config(ctx, r)
+	if err != nil {
+		return err
+	}
+	key := nextDataDisk(cfg)
+	if key == "" {
+		return cloud.StateError{Message: "This machine has no free disk slot left."}
+	}
+	if err := e.run(ctx, http.MethodPut, r.Node, vmPath(r.Node, r.VMID)+"/config", url.Values{key: {diskSpec(store.storage, store.plugin, sizeGB)}}); err != nil {
+		return fmt.Errorf("adding a disk to machine %s: %w", id, err)
+	}
+	return nil
 }
 
 func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
-	return cloud.StateError{Message: notYet}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanChangeDisksOf(m); err != nil {
+		return err
+	}
+	var disk cloud.Disk
+	for _, d := range m.Disks {
+		if d.ID == diskID {
+			disk = d
+		}
+	}
+	if disk.ID == "" {
+		return fmt.Errorf("%w: %s", cloud.ErrDiskNotFound, diskID)
+	}
+	if !disk.Removable {
+		return cloud.StateError{Message: "Only extra data disks can be removed, not the root disk."}
+	}
+	r, _, err := e.find(ctx, id)
+	if err != nil {
+		return err
+	}
+	path := vmPath(r.Node, r.VMID)
+	cfg, err := e.config(ctx, r)
+	if err != nil {
+		return err
+	}
+	volume := volumeOf(cfg.str(diskID))
+	for _, rp := range m.RestorePoints {
+		var snapCfg vmConfig
+		if err := e.c.get(ctx, path+"/snapshot/"+url.PathEscape(rp.ID)+"/config", nil, &snapCfg); err == nil && usesVolume(snapCfg, volume) {
+			return cloud.StateError{Message: fmt.Sprintf("This disk is part of restore point %s. Delete the restore points that include it first.", rp.Name)}
+		}
+	}
+	if err := e.run(ctx, http.MethodPut, r.Node, path+"/config", url.Values{"delete": {diskID}}); err != nil {
+		return fmt.Errorf("removing disk %s from machine %s: %w", diskID, id, err)
+	}
+	after, err := e.config(ctx, r)
+	if err != nil {
+		return err
+	}
+	if usesVolume(after, volume) {
+		_ = e.run(ctx, http.MethodPut, r.Node, path+"/config", url.Values{"revert": {diskID}})
+		return cloud.StateError{Message: "The machine didn't let go of the disk. Stop it and remove the disk then."}
+	}
+	if unused := unusedKeyFor(after, volume); unused != "" {
+		if err := e.run(ctx, http.MethodPut, r.Node, path+"/config", url.Values{"delete": {unused}}); err != nil {
+			return fmt.Errorf("the disk is detached, but deleting it failed: %w", err)
+		}
+	}
+	return nil
 }
 
-func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {
-	return cloud.StateError{Message: notYet}
-}
-
-func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
-	return cloud.StateError{Message: notYet}
-}
-
-func (e *Engine) DeleteRestorePoint(ctx context.Context, id, restorePointID string) error {
-	return cloud.StateError{Message: notYet}
+func sizeValues(size cloud.Size) url.Values {
+	return url.Values{"cores": {strconv.Itoa(size.CPU)}, "sockets": {"1"}, "memory": {strconv.Itoa(size.MemoryMB)}}
 }
 
 func (e *Engine) Resize(ctx context.Context, id string, cpu, memoryMB int) error {
-	return cloud.StateError{Message: notYet}
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	size, err := cloud.ValidateResize(m, cloud.ImageByID(offer, m.ImageID), offer.Quota, cpu, memoryMB)
+	if err != nil {
+		return err
+	}
+	if m.Status == cloud.StatusStopped {
+		r, _, err := e.find(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := e.run(ctx, http.MethodPut, r.Node, vmPath(r.Node, r.VMID)+"/config", sizeValues(size)); err != nil {
+			return fmt.Errorf("resizing machine %s: %w", id, err)
+		}
+		return nil
+	}
+	return e.during(ctx, id, "Resizing", func(bctx context.Context, r resource) error {
+		path := vmPath(r.Node, r.VMID)
+		if err := e.run(bctx, http.MethodPost, r.Node, path+"/status/shutdown", url.Values{"timeout": {"120"}}); err != nil {
+			return fmt.Errorf("the machine didn't shut down, so it wasn't resized: %w", err)
+		}
+		if err := e.run(bctx, http.MethodPut, r.Node, path+"/config", sizeValues(size)); err != nil {
+			_ = e.run(bctx, http.MethodPost, r.Node, path+"/status/start", nil)
+			return err
+		}
+		return e.run(bctx, http.MethodPost, r.Node, path+"/status/start", nil)
+	})
+}
+
+func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if m.RestorePointsOff != "" {
+		return cloud.StateError{Message: m.RestorePointsOff}
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanSaveRestorePoint(m, offer.Quota); err != nil {
+		return err
+	}
+	now := time.Now()
+	name, err = cloud.RestorePointName(name, m, now)
+	if err != nil {
+		return err
+	}
+	snap := snapshotName(now, m.RestorePoints)
+	return e.during(ctx, id, "Saving a restore point", func(bctx context.Context, r resource) error {
+		return e.run(bctx, http.MethodPost, r.Node, vmPath(r.Node, r.VMID)+"/snapshot", url.Values{"snapname": {snap}, "description": {name}, "vmstate": {"0"}})
+	})
+}
+
+func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanRestore(m); err != nil {
+		return err
+	}
+	r, _, err := e.find(ctx, id)
+	if err != nil {
+		return err
+	}
+	path := vmPath(r.Node, r.VMID)
+	cfg, err := e.config(ctx, r)
+	if err != nil {
+		return err
+	}
+	var snapCfg vmConfig
+	if err := e.c.get(ctx, path+"/snapshot/"+url.PathEscape(restorePointID)+"/config", nil, &snapCfg); err != nil {
+		return fmt.Errorf("reading restore point %s: %w", restorePointID, err)
+	}
+	if !sameDisks(cfg, snapCfg) {
+		return cloud.StateError{Message: "Disks were added or removed since this restore point. Proxmox restores the whole machine, which would undo that, so Lodger won't restore it."}
+	}
+	size := cloud.Size{CPU: cpuOf(cfg), MemoryMB: cfg.int("memory", m.MemoryMB)}
+	return e.during(ctx, id, "Restoring", func(bctx context.Context, r resource) error {
+		if err := e.run(bctx, http.MethodPost, r.Node, path+"/snapshot/"+url.PathEscape(restorePointID)+"/rollback", url.Values{"start": {"0"}}); err != nil {
+			return err
+		}
+		after, err := e.config(bctx, r)
+		if err != nil {
+			return fmt.Errorf("restored, but couldn't read the machine afterwards: %w", err)
+		}
+		if cpuOf(after) == size.CPU && after.int("memory", 0) == size.MemoryMB {
+			return nil
+		}
+		if err := e.run(bctx, http.MethodPut, r.Node, path+"/config", sizeValues(size)); err != nil {
+			return fmt.Errorf("restored, but couldn't put its CPU and memory back: %w", err)
+		}
+		return nil
+	})
+}
+
+func (e *Engine) DeleteRestorePoint(ctx context.Context, id, restorePointID string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanDeleteRestorePoint(m); err != nil {
+		return err
+	}
+	return e.during(ctx, id, "Deleting a restore point", func(bctx context.Context, r resource) error {
+		return e.run(bctx, http.MethodDelete, r.Node, vmPath(r.Node, r.VMID)+"/snapshot/"+url.PathEscape(restorePointID), nil)
+	})
 }
 
 func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
