@@ -68,7 +68,7 @@ gh attestation verify lodger-v0.2.2-darwin-arm64.tar.gz -R stijnie2210/lodger
 
 On macOS, a file downloaded with a browser is quarantined and the binary isn't signed by Apple (Homebrew doesn't have this problem). Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
 
-On Windows, `lodger.exe` isn't code-signed. If Smart App Control is on (Windows Security, App & browser control), Windows refuses to start it with "An Application Control policy has blocked this file", and unblocking the file doesn't change that. Lodger is a command-line program, so start it from PowerShell or Windows Terminal rather than by double-clicking it.
+On Windows, `lodger.exe` isn't code-signed. If Smart App Control is on (Windows Security, App & browser control), Windows refuses to start it with "An Application Control policy has blocked this file", and unblocking the file doesn't change that. With Smart App Control off, it runs. Lodger is a command-line program, so start it from PowerShell or Windows Terminal; a double-click in Explorer gets SmartScreen's "Windows protected your PC" instead.
 
 To build it yourself you need Go 1.27 and Node 24: `make build`, then `./lodger -demo`.
 
