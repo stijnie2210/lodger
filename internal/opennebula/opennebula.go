@@ -80,7 +80,7 @@ func (e *Engine) Warnings(cfg Config) []string {
 			out = append(out, "the endpoint uses http, so your OpenNebula password travels unencrypted with every request; use https if your provider offers it")
 		}
 	}
-	if info, err := os.Stat(cfg.AuthFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+	if cloud.OpenToOthers(cfg.AuthFile) {
 		out = append(out, fmt.Sprintf("%s can be read by other users on this computer; run chmod 600 on it", cfg.AuthFile))
 	}
 	return out

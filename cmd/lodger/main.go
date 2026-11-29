@@ -136,7 +136,7 @@ func loadToken(path string) (string, error) {
 		if len(t) < 32 {
 			return "", fmt.Errorf("%s holds a token shorter than 32 characters; delete it and Lodger makes a new one", path)
 		}
-		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
+		if cloud.OpenToOthers(path) {
 			return "", fmt.Errorf("%s can be read by other users on this computer; run chmod 600 on it", path)
 		}
 		return t, nil
@@ -191,7 +191,7 @@ func pickEngine(ctx context.Context, log *slog.Logger, o engineOptions) (cloud.E
 			return nil, fmt.Errorf("%w\nRun with -demo to try Lodger without a cloud.", err)
 		}
 		log.Info("connected to Incus", "endpoint", o.endpoint, "project", o.project, "version", engine.Version())
-		if info, err := os.Stat(o.key); err == nil && info.Mode().Perm()&0o077 != 0 {
+		if cloud.OpenToOthers(o.key) {
 			log.Warn(o.key + " can be read by other users on this computer; run chmod 600 on it")
 		}
 		return engine, nil
