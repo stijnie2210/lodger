@@ -345,7 +345,7 @@ async function remove() {
           <p id="confirm-text">
             <strong>Delete {{ machine.name }}?</strong>
             <template v-if="!machine.mine"> It belongs to {{ machine.owner || 'someone else' }}, not to you.</template>
-            <template v-if="lossSummary">{{ lossSummary.charAt(0).toUpperCase() + lossSummary.slice(1) }} {{ lossIsPlural ? 'go' : 'goes' }} with it.</template>{{ keptText }}
+            <template v-if="lossSummary">{{ ' ' }}{{ lossSummary.charAt(0).toUpperCase() + lossSummary.slice(1) }} {{ lossIsPlural ? 'go' : 'goes' }} with it.</template>{{ keptText }}
           </p>
           <div class="confirm-actions">
             <button id="confirm-delete" class="button danger solid" type="button" :disabled="deleting" @click="remove">
