@@ -1,6 +1,6 @@
 # Lodger
 
-Lodger is a small web UI for people who rent a slice of someone else's cloud. Your provider gives you a group, a quota and API credentials; Lodger runs on your own machine with those credentials and lets you create a machine, follow it while it boots and copy the SSH command to reach it. You don't need to know what a template, a context or an address range is, and your provider doesn't have to install anything.
+Lodger is a small web UI for people who rent a slice of someone else's cloud. Your provider gives you a group, project or pool, usually a quota, and API credentials; Lodger runs on your own machine with those credentials and lets you create a machine, follow it while it boots and copy the SSH command to reach it. You don't need to know what a template, a context or an address range is, and your provider doesn't have to install anything.
 
 Engines: OpenNebula, Incus and Proxmox VE.
 
@@ -11,9 +11,9 @@ Engines: OpenNebula, Incus and Proxmox VE.
 - **Create a machine** from your provider's images, in a preset size or your own CPU, memory and disk, on a network that can actually give it an address. Choices that would fail, such as a size over your quota or a network that only hands out MAC addresses, are struck through with the reason.
 - **Follow it until you can log in.** Every machine shows one route: queued, preparing its disk, booting, running. Running means booted, not just started, wherever the cloud can tell.
 - **Connect.** The SSH command with the image's user, ready to copy, and a note when the address is private and you need your VPN or a jump host.
-- **Look after it.** Stop and start, change CPU and memory, add and remove empty disks, save restore points of its root disk and go back to one, save a stopped machine as an image to make more like it, and delete it.
+- **Look after it.** Stop and start, change CPU and memory, add and remove empty disks, save restore points and go back to one, save a stopped machine as an image to make more like it, and delete it.
 - **Bring your own OS.** Import a cloud image from a URL (OpenNebula) or from an image server (Incus), and create machines from it like from your provider's images.
-- **Stay within bounds.** Your quota is shown and checked before anything is created or grown.
+- **Stay within bounds.** Where your provider sets a quota, it's shown and checked before anything is created or grown.
 
 ## What it doesn't do
 
