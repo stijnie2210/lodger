@@ -55,6 +55,11 @@ func TestJobOverlay(t *testing.T) {
 	if m.Busy != "" || m.Problem != "Resizing failed" {
 		t.Errorf("a failed job leaves a problem: %+v", m)
 	}
+	m = cloud.Machine{Status: cloud.StatusDeleted}
+	e.withJob(7, &m)
+	if m.Problem != "" {
+		t.Errorf("a deleted machine shows no leftover problem: %q", m.Problem)
+	}
 	e.jobs[7] = job{problem: "old", at: time.Now().Add(-jobProblemShown - time.Minute)}
 	m = cloud.Machine{}
 	e.withJob(7, &m)

@@ -380,7 +380,7 @@ func (e *Engine) withJob(id int, m *cloud.Machine) {
 	if j.task != "" {
 		m.Busy = j.task
 	}
-	if j.problem != "" && time.Since(j.at) < jobProblemShown {
+	if j.problem != "" && time.Since(j.at) < jobProblemShown && m.Status != cloud.StatusDeleted {
 		m.Problem = j.problem
 	}
 }
