@@ -218,3 +218,22 @@ func TestDisks(t *testing.T) {
 		t.Errorf("after removing: %+v", m.Disks)
 	}
 }
+
+func TestStoppedHintCountsDisks(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
+	e := New(t.TempDir(), c.now)
+	ms, _ := e.Machines(ctx, false)
+	var id string
+	for _, m := range ms {
+		if m.Name == "web-1" {
+			id = m.ID
+		}
+	}
+	e.AddDisk(ctx, id, 5)
+	e.Stop(ctx, id)
+	c.advance(4 * time.Second)
+	if m, _ := e.Machine(ctx, id); !strings.Contains(m.Access.Hint, "its disks are kept") {
+		t.Errorf("%q", m.Access.Hint)
+	}
+}

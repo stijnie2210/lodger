@@ -210,11 +210,10 @@ async function remove() {
       </section>
 
       <div class="grid">
-        <div class="main-col">
         <section class="connect" :class="{ waiting: !access?.ready }" aria-labelledby="connect-title">
           <div class="connect-head">
             <h2 id="connect-title" class="section-title">Connect</h2>
-            <p v-if="machine.status === 'running'" class="arrived" :class="{ fresh: justArrived }">
+            <p v-if="machine.status === 'running' && !machine.problem" class="arrived" :class="{ fresh: justArrived }">
               <Check :size="18" :stroke-width="3" aria-hidden="true" />Arrived<time
                 v-if="arrival"
                 class="mono"
@@ -254,8 +253,6 @@ async function remove() {
             </p>
           </template>
         </section>
-        <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
-        </div>
 
         <section class="plate" aria-labelledby="plate-title">
           <h2 id="plate-title" class="visually-hidden">Details</h2>
@@ -286,6 +283,10 @@ async function remove() {
             </div>
           </dl>
         </section>
+
+        <div class="disks-slot">
+          <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
+        </div>
       </div>
 
       <section class="delete-zone" aria-labelledby="danger-title">
@@ -341,11 +342,15 @@ async function remove() {
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: 'connect plate' 'disks plate';
   gap: 16px;
   align-items: start;
 }
-.main-col { display: grid; gap: 16px; min-width: 0; }
-.main-col :deep(.disks) { margin-top: 0; }
+.connect { grid-area: connect; }
+.plate { grid-area: plate; }
+.disks-slot { grid-area: disks; min-width: 0; }
+.disks-slot :deep(.disks) { margin-top: 0; }
 
 .connect { background: var(--label); padding: 28px 32px; display: grid; gap: 16px; }
 
@@ -422,7 +427,11 @@ async function remove() {
 .gone { display: grid; gap: 16px; justify-items: start; }
 
 @media (max-width: 960px) {
-  .grid { grid-template-columns: 1fr; }
+  .grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    grid-template-areas: 'connect' 'plate' 'disks';
+  }
 }
 @media (max-width: 560px) {
   .power { margin-left: 0; }

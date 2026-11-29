@@ -60,12 +60,17 @@ func BestAddress(addrs []Address) (Address, bool) {
 	return best, found
 }
 
-const stoppedHint = "This machine is stopped. Start it to connect again; its disk is kept."
+func stoppedHint(m Machine) string {
+	if len(m.Disks) > 1 {
+		return "This machine is stopped. Start it to connect again; its disks are kept."
+	}
+	return "This machine is stopped. Start it to connect again; its disk is kept."
+}
 
 func AccessFor(m Machine) Access {
 	addr, ok := BestAddress(m.Addresses)
 	if m.Status == StatusStopped || m.Status == StatusStopping {
-		a := Access{Reach: ReachNone, Hint: stoppedHint}
+		a := Access{Reach: ReachNone, Hint: stoppedHint(m)}
 		if ok {
 			a.Reach = addr.Reach
 		}
