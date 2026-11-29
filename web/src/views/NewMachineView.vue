@@ -179,6 +179,7 @@ const usage = computed(() => {
   const s = size.value
   if (s && s.id === 'custom' && (!s.cpu || !s.memoryMB)) return ''
   if (!q || !s) return ''
+  if (q.cpu.unlimited && q.memoryMB.unlimited) return `Uses ${s.cpu} CPU and ${memory(s.memoryMB)}. Your quota has no CPU or memory limit.`
   const cpu = q.cpu.unlimited ? `${s.cpu} CPU` : `${s.cpu} of ${q.cpu.max - q.cpu.used} CPU`
   const mem = q.memoryMB.unlimited ? memory(s.memoryMB) : `${memory(s.memoryMB)} of ${memory(q.memoryMB.max - q.memoryMB.used)}`
   return `Uses ${cpu} and ${mem} left in your quota.`
