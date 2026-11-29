@@ -467,6 +467,38 @@ func snapshotsBlocked(projectConfig map[string]string) bool {
 	return projectConfig["restricted"] == "true" && projectConfig["restricted.snapshots"] != "allow"
 }
 
+var sizeKeys = []string{"limits.cpu", "limits.memory"}
+
+func sizeOf(config map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, k := range sizeKeys {
+		if v, ok := config[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func withSize(config, size map[string]string) (map[string]string, bool) {
+	out := maps.Clone(config)
+	changed := false
+	for _, k := range sizeKeys {
+		want, ok := size[k]
+		if !ok {
+			if _, had := out[k]; had {
+				delete(out, k)
+				changed = true
+			}
+			continue
+		}
+		if out[k] != want {
+			out[k] = want
+			changed = true
+		}
+	}
+	return out, changed
+}
+
 func sameDevices(a, b map[string]map[string]string) bool {
 	return maps.EqualFunc(a, b, func(x, y map[string]string) bool { return maps.Equal(x, y) })
 }

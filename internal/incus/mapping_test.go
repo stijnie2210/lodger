@@ -417,6 +417,25 @@ func TestRestorePointsOf(t *testing.T) {
 	}
 }
 
+func TestRestoreKeepsTheSize(t *testing.T) {
+	now := map[string]string{"limits.cpu": "2", "limits.memory": "1536MiB", "user.x": "1"}
+	restored := map[string]string{"limits.cpu": "1", "limits.memory": "1024MiB", "user.x": "0"}
+	cfg, changed := withSize(restored, sizeOf(now))
+	if !changed || cfg["limits.cpu"] != "2" || cfg["limits.memory"] != "1536MiB" || cfg["user.x"] != "0" {
+		t.Errorf("CPU and memory come back to what they were before the restore, the rest is restored: %v %v", cfg, changed)
+	}
+	if restored["limits.cpu"] != "1" {
+		t.Error("the input map is not changed")
+	}
+	if _, changed := withSize(now, sizeOf(now)); changed {
+		t.Error("same size, nothing to update")
+	}
+	cfg, changed = withSize(map[string]string{"limits.cpu": "4"}, sizeOf(map[string]string{}))
+	if !changed || cfg["limits.cpu"] != "" {
+		t.Errorf("a limit that wasn't there before the restore goes again: %v", cfg)
+	}
+}
+
 func TestSameDevices(t *testing.T) {
 	a := map[string]map[string]string{"root": {"type": "disk", "path": "/"}, "data-1": {"type": "disk", "source": "web-1-data-1"}}
 	b := map[string]map[string]string{"root": {"type": "disk", "path": "/"}, "data-1": {"type": "disk", "source": "web-1-data-1"}}

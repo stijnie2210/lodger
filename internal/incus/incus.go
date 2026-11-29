@@ -632,6 +632,7 @@ func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
 			return cloud.StateError{Message: "Disks were added or removed since this restore point. This Incus server can only restore the whole machine, which would undo that, so Lodger won't restore it."}
 		}
 	}
+	size := sizeOf(inst.Config)
 	return e.during(id, "Restoring", func() error {
 		op, err := e.client.UpdateInstance(id, put, etag)
 		if err == nil {
@@ -639,6 +640,26 @@ func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
 		}
 		if err != nil {
 			return fmt.Errorf("restoring %s: %w", id, err)
+		}
+		if put.DiskOnly {
+			return nil
+		}
+		after, etag, err := e.client.GetInstance(id)
+		if err != nil {
+			return fmt.Errorf("reading %s after restoring: %w", id, err)
+		}
+		cfg, changed := withSize(after.Config, size)
+		if !changed {
+			return nil
+		}
+		keep := after.Writable()
+		keep.Config = cfg
+		op, err = e.client.UpdateInstance(id, keep, etag)
+		if err == nil {
+			err = op.Wait()
+		}
+		if err != nil {
+			return fmt.Errorf("restored %s, but couldn't put its CPU and memory back: %w", id, err)
 		}
 		return nil
 	})
