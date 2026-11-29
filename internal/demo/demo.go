@@ -193,13 +193,13 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 	return e.offer(), nil
 }
 
-func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error) {
+func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.reap()
 	out := make([]cloud.Machine, 0, len(e.machines))
 	for _, en := range e.machines {
-		if all || en.machine.Owner == demoUser {
+		if group || en.machine.Owner == demoUser {
 			out = append(out, e.view(en))
 		}
 	}

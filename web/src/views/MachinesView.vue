@@ -15,7 +15,7 @@ import { copyText } from '../clipboard'
 const router = useRouter()
 const route = useRoute()
 const owners = computed(() => shared.info?.owners ?? true)
-const showAll = computed(() => owners.value && route.query.scope === 'all')
+const showGroup = computed(() => owners.value && (route.query.scope === 'group' || route.query.scope === 'all'))
 const machines = ref<Machine[] | null>(null)
 const error = ref('')
 const now = useNow()
@@ -48,7 +48,7 @@ async function copyCommand(m: Machine) {
 
 const poll = usePoll(async () => {
   try {
-    const list = await api.machines(showAll.value)
+    const list = await api.machines(showGroup.value)
     const wasBusy = machines.value?.some((m) => !settled(m.status)) ?? false
     machines.value = list.filter((m) => m.status !== 'deleted')
     announceChanges(machines.value)
@@ -62,15 +62,15 @@ const poll = usePoll(async () => {
   }
 })
 
-watch(showAll, () => {
+watch(showGroup, () => {
   machines.value = null
   seen = new Map()
   poll.now()
 })
 
-function setScope(all: boolean) {
-  if (all === showAll.value) return
-  router.replace({ query: all ? { scope: 'all' } : {} })
+function setScope(group: boolean) {
+  if (group === showGroup.value) return
+  router.replace({ query: group ? { scope: 'group' } : {} })
 }
 
 const count = computed(() => {
@@ -107,8 +107,8 @@ function open(m: Machine, event: MouseEvent) {
       <h1 class="title">Machines</h1>
       <p v-if="machines?.length" class="muted count">{{ count }}</p>
       <div v-if="owners" class="scope" role="group" aria-label="Show">
-        <button type="button" :aria-pressed="!showAll" @click="setScope(false)">Mine</button>
-        <button type="button" :aria-pressed="showAll" @click="setScope(true)">All I can see</button>
+        <button type="button" :aria-pressed="!showGroup" @click="setScope(false)">Mine</button>
+        <button type="button" :aria-pressed="showGroup" @click="setScope(true)">Group</button>
       </div>
     </div>
 
@@ -125,16 +125,16 @@ function open(m: Machine, event: MouseEvent) {
 
     <p v-if="machines === null && !error" class="loading muted" role="status">Loading your machines…</p>
 
-    <section v-else-if="machines && machines.length === 0 && showAll" class="empty" aria-labelledby="empty-title">
-      <h2 id="empty-title" class="section-title">Nothing to see</h2>
-      <p class="muted">Your account can't see any machines, yours or anyone else's.</p>
+    <section v-else-if="machines && machines.length === 0 && showGroup" class="empty" aria-labelledby="empty-title">
+      <h2 id="empty-title" class="section-title">No machines in your group</h2>
+      <p class="muted">Nobody in your group has a machine yet, you included.</p>
       <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
 
     <section v-else-if="machines && machines.length === 0" class="empty" aria-labelledby="empty-title">
       <h2 id="empty-title" class="section-title">No machines yet</h2>
       <p class="muted">{{ room }} Pick an image, a size and a network, and Lodger hands you the SSH command.</p>
-      <p v-if="owners" class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">All I can see</button>.</p>
+      <p v-if="owners" class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">Group</button>.</p>
       <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
 

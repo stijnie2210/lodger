@@ -34,7 +34,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   engine: () => request<EngineInfo>('GET', '/api/engine'),
   offer: () => request<Offer>('GET', '/api/offer'),
-  machines: (all = false) => request<Machine[]>('GET', all ? '/api/machines?scope=all' : '/api/machines'),
+  machines: (group = false) => request<Machine[]>('GET', group ? '/api/machines?scope=group' : '/api/machines'),
   machine: (id: string) => request<Machine>('GET', `/api/machines/${encodeURIComponent(id)}`),
   create: (spec: Spec) => request<Machine>('POST', '/api/machines', spec),
   remove: (id: string) => request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}`),

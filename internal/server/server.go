@@ -49,7 +49,8 @@ func (s *Server) offer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) machines(w http.ResponseWriter, r *http.Request) {
-	ms, err := s.engine.Machines(r.Context(), r.URL.Query().Get("scope") == "all")
+	scope := r.URL.Query().Get("scope")
+	ms, err := s.engine.Machines(r.Context(), scope == "group" || scope == "all")
 	if err != nil {
 		s.fail(w, err)
 		return

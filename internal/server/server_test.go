@@ -123,9 +123,14 @@ func TestScopeParameter(t *testing.T) {
 	h := newTestServer(t)
 	var mine, all []cloud.Machine
 	json.Unmarshal(do(h, "GET", "/api/machines", "", nil).Body.Bytes(), &mine)
-	json.Unmarshal(do(h, "GET", "/api/machines?scope=all", "", nil).Body.Bytes(), &all)
+	json.Unmarshal(do(h, "GET", "/api/machines?scope=group", "", nil).Body.Bytes(), &all)
 	if len(all) <= len(mine) {
-		t.Errorf("scope=all should show more than mine: %d vs %d", len(all), len(mine))
+		t.Errorf("scope=group should show more than mine: %d vs %d", len(all), len(mine))
+	}
+	var legacy []cloud.Machine
+	json.Unmarshal(do(h, "GET", "/api/machines?scope=all", "", nil).Body.Bytes(), &legacy)
+	if len(legacy) != len(all) {
+		t.Errorf("old scope=all links should still show the group: %d vs %d", len(legacy), len(all))
 	}
 }
 

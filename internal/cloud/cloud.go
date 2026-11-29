@@ -18,7 +18,7 @@ type EngineInfo struct {
 type Engine interface {
 	Info(ctx context.Context) EngineInfo
 	Offer(ctx context.Context) (Offer, error)
-	Machines(ctx context.Context, all bool) ([]Machine, error)
+	Machines(ctx context.Context, group bool) ([]Machine, error)
 	Machine(ctx context.Context, id string) (Machine, error)
 	Create(ctx context.Context, spec Spec) (Machine, error)
 	Delete(ctx context.Context, id string) error

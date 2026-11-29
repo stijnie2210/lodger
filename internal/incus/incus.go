@@ -145,7 +145,7 @@ func (e *Engine) pendingFor(name string) *pendingState {
 	return nil
 }
 
-func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error) {
+func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, error) {
 	list, err := e.client.GetInstancesFull(api.InstanceTypeAny)
 	if err != nil {
 		return nil, fmt.Errorf("listing instances: %w", err)

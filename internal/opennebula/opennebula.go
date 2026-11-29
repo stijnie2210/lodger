@@ -145,10 +145,10 @@ func (e *Engine) imageNames(ctx context.Context) map[string]string {
 	return names
 }
 
-func (e *Engine) Machines(ctx context.Context, all bool) ([]cloud.Machine, error) {
+func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, error) {
 	who := parameters.PoolWhoMine
-	if all {
-		who = parameters.PoolWhoAll
+	if group {
+		who = parameters.PoolWhoGroup
 	}
 	pool, err := e.ctrl.VMs().InfoExtendedContext(ctx, who)
 	if err != nil {
