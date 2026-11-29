@@ -7,6 +7,7 @@ import { ago, memory, reachText, routeAhead, settled, size, statusLine } from '.
 import { refreshOffer, shared } from '../state'
 import type { Address, Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
+import SavedImages from '../components/SavedImages.vue'
 import StatusLine from '../components/StatusLine.vue'
 import { useNow } from '../useNow'
 import { usePoll } from '../usePoll'
@@ -191,6 +192,7 @@ function open(m: Machine, event: MouseEvent) {
         </li>
       </ul>
     </template>
+    <SavedImages @announce="(t: string) => (announcement = t)" />
   </div>
 </template>
 

@@ -11,6 +11,7 @@ import StatusLine from '../components/StatusLine.vue'
 import DiskList from '../components/DiskList.vue'
 import RestorePointList from '../components/RestorePointList.vue'
 import ResizeForm from '../components/ResizeForm.vue'
+import SaveImageForm from '../components/SaveImageForm.vue'
 import { useNow } from '../useNow'
 import { copyText } from '../clipboard'
 import { usePoll } from '../usePoll'
@@ -306,6 +307,12 @@ async function remove() {
             </dl>
           </section>
           <ResizeForm
+            v-if="!shared.info?.readOnly"
+            :machine="machine"
+            @changed="poll.now()"
+            @announce="(t: string) => (announcement = t)"
+          />
+          <SaveImageForm
             v-if="!shared.info?.readOnly"
             :machine="machine"
             @changed="poll.now()"

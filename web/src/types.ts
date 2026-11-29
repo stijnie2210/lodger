@@ -30,6 +30,9 @@ export interface Image {
   usable: boolean
   problem?: string
   limits: Limits
+  savedFrom?: string
+  sizeMB?: number
+  deletable?: boolean
 }
 
 export interface Limits {

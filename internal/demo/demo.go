@@ -39,6 +39,7 @@ type Engine struct {
 	nextIP   int
 	machines map[string]*entry
 	saved    []cloud.Image
+	savedAt  map[string]time.Time
 	nextImg  int
 }
 
@@ -229,7 +230,7 @@ func (e *Engine) offer() cloud.Offer {
 		keys = demoKey
 	}
 	return cloud.Offer{
-		Images:   append(slices.Clone(images), e.saved...),
+		Images:   append(slices.Clone(images), e.savedImages()...),
 		Sizes:    cloud.Sizes(q),
 		Networks: slices.Clone(networks),
 		Keys:     keys,
@@ -389,6 +390,10 @@ func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
 	}
 	src := cloud.ImageByID(e.offer(), en.imageID)
 	e.nextImg++
+	if e.savedAt == nil {
+		e.savedAt = map[string]time.Time{}
+	}
+	e.savedAt[fmt.Sprintf("saved-%d", e.nextImg)] = e.now()
 	e.saved = append(e.saved, cloud.Image{
 		ID:          fmt.Sprintf("saved-%d", e.nextImg),
 		Name:        name,
@@ -405,6 +410,16 @@ func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
 	})
 	en.busyUntil, en.busyWith = e.now().Add(3*time.Second), "Saving an image"
 	return nil
+}
+
+func (e *Engine) savedImages() []cloud.Image {
+	out := slices.Clone(e.saved)
+	for i, img := range out {
+		if e.now().Sub(e.savedAt[img.ID]) < 3*time.Second {
+			out[i].Usable, out[i].Problem = false, "Still being saved. It can be used once its disk is copied."
+		}
+	}
+	return out
 }
 
 func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {

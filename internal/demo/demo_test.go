@@ -346,10 +346,14 @@ func TestSaveImage(t *testing.T) {
 	}
 	o, _ := e.Offer(ctx)
 	saved := o.Images[len(o.Images)-1]
-	if saved.Name != "web-golden" || saved.SavedFrom != "web-1" || !saved.Deletable || !saved.Usable || saved.CPU != 2 {
+	if saved.Name != "web-golden" || saved.SavedFrom != "web-1" || !saved.Deletable || saved.Usable || saved.CPU != 2 {
 		t.Errorf("saved image: %+v", saved)
 	}
 	c.advance(4 * time.Second)
+	o, _ = e.Offer(ctx)
+	if !o.Images[len(o.Images)-1].Usable {
+		t.Error("usable once saved")
+	}
 	m, err := e.Create(ctx, cloud.Spec{Name: "web-2", ImageID: saved.ID, SizeID: "m", NetworkID: "12", KeyID: o.Keys[0].ID})
 	if err != nil {
 		t.Fatal(err)
