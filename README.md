@@ -26,7 +26,14 @@ Lodger is for the tenant, not for whoever runs the cloud. It doesn't manage temp
 
 ## Install
 
-Download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64), unpack it and try the demo:
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install stijnie2210/tap/lodger
+lodger -demo
+```
+
+Or download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64), unpack it and try the demo:
 
 ```sh
 tar xzf lodger-v0.2.2-darwin-arm64.tar.gz
@@ -49,7 +56,7 @@ From v0.2.2 on, every archive also has a build attestation from GitHub, which sh
 gh attestation verify lodger-v0.2.2-darwin-arm64.tar.gz -R stijnie2210/lodger
 ```
 
-On macOS, a file downloaded with a browser is quarantined and the binary isn't signed. Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
+On macOS, a file downloaded with a browser is quarantined and the binary isn't signed by Apple (Homebrew doesn't have this problem). Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
 
 To build it yourself you need Go 1.27 and Node 24: `make build`, then `./lodger -demo`.
 
@@ -125,6 +132,7 @@ make dev-web    # Vite on :5173, proxies /api to :7878
 make test       # Go tests and the TypeScript check
 make vulncheck  # govulncheck, failing on anything Lodger reaches except the accepted Incus server advisories
 make dist       # release archives for macOS and Linux in dist/
+./scripts/brew-formula.sh v0.2.2   # the Homebrew formula for a release, for stijnie2210/homebrew-tap
 ```
 
 The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
