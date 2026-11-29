@@ -59,22 +59,25 @@ async function power() {
   }
 }
 
+function gone() {
+  if (deleting.value || machine.value?.status === 'deleting') {
+    refreshOffer()
+    router.replace({ name: 'machines' })
+    return 60000
+  }
+  missing.value = true
+  return 60000
+}
+
 const poll = usePoll(async () => {
   try {
     const m = await api.machine(props.id)
+    if (m.status === 'deleted') return gone()
     machine.value = m
     error.value = ''
     return settled(m.status) && !m.busy ? 15000 : 1500
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) {
-      if (deleting.value || machine.value?.status === 'deleting') {
-        refreshOffer()
-        router.replace({ name: 'machines' })
-        return 60000
-      }
-      missing.value = true
-      return 60000
-    }
+    if (e instanceof ApiError && e.status === 404) return gone()
     error.value = e instanceof ApiError ? e.message : String(e)
     return 10000
   }
