@@ -26,15 +26,22 @@ Lodger is for the tenant, not for whoever runs the cloud. It doesn't manage temp
 
 ## Install
 
-Download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64; `SHA256SUMS` has the checksums), unpack it and try the demo:
+Download the archive for your system from the [releases](../../releases) (macOS or Linux, arm64 or amd64), unpack it and try the demo:
 
 ```sh
-tar xzf lodger-v0.2.0-darwin-arm64.tar.gz
-cd lodger-v0.2.0-darwin-arm64
+tar xzf lodger-v0.2.1-darwin-arm64.tar.gz
+cd lodger-v0.2.1-darwin-arm64
 ./lodger -demo
 ```
 
 Open http://127.0.0.1:7878. The demo is a pretend cloud with a few machines, three networks and a quota, so you can try everything without credentials.
+
+To check that a download comes from this project (releases from v0.2.1 on are signed), verify the signature on the checksums with [minisign](https://jedisct1.github.io/minisign/) and the public key in [`minisign.pub`](minisign.pub), then the checksum of your archive:
+
+```sh
+minisign -V -p minisign.pub -m SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
 
 On macOS, a file downloaded with a browser is quarantined and the binary isn't signed. Remove the quarantine once with `xattr -d com.apple.quarantine lodger`, or download with `curl`.
 
