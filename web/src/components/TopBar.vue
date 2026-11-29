@@ -39,7 +39,8 @@ function fill(l: Limit): number {
           </dd>
         </div>
       </dl>
-      <RouterLink to="/new" class="button new" aria-label="New machine">
+      <p v-if="shared.info?.readOnly" class="read-only">Read-only</p>
+      <RouterLink v-else to="/new" class="button new" aria-label="New machine">
         <Plus :size="20" aria-hidden="true" /><span class="long">New machine</span><span class="short" aria-hidden="true">New</span>
       </RouterLink>
     </div>
@@ -74,6 +75,15 @@ function fill(l: Limit): number {
 .fill.high { background: #F4A483; }
 .bar :focus-visible { outline-color: #fff; }
 .new { margin-left: 4px; }
+.read-only {
+  margin-left: 4px;
+  padding: 6px 12px;
+  border: 1px solid #C3CFDB;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.engine + .read-only, .mark + .read-only { margin-left: auto; }
 .short { display: none; }
 .engine + .new, .mark + .new { margin-left: auto; }
 

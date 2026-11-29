@@ -39,6 +39,7 @@ func run(log *slog.Logger) error {
 	flag.StringVar(&o.project, "project", "", "Incus: the project to work in")
 	flag.StringVar(&o.cert, "cert", "", "Incus: client certificate (PEM)")
 	flag.StringVar(&o.key, "key", "", "Incus: client key (PEM)")
+	readOnly := flag.Bool("read-only", false, "only look: refuse to create, stop, start or delete machines and disks")
 	flag.StringVar(&o.serverCert, "server-cert", "", "Incus: the server's certificate (PEM), so Lodger knows it talks to the right server")
 	flag.Parse()
 
@@ -48,6 +49,10 @@ func run(log *slog.Logger) error {
 	engine, err := pickEngine(ctx, log, o)
 	if err != nil {
 		return err
+	}
+	if *readOnly {
+		engine = cloud.ReadOnly(engine)
+		log.Info("read-only: Lodger refuses every change")
 	}
 
 	host, _, err := net.SplitHostPort(*addr)

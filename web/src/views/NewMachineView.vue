@@ -240,7 +240,12 @@ async function submit() {
     <RouterLink to="/" class="back"><ArrowLeft :size="18" aria-hidden="true" />Machines</RouterLink>
     <h1 class="title">New machine</h1>
 
-    <div v-if="!offer && shared.offerError" class="notice" role="alert">
+    <div v-if="shared.info?.readOnly" class="notice">
+      <AlertTriangle :size="20" aria-hidden="true" />
+      <p><strong>Lodger is running read-only.</strong> It shows what you have but doesn't create machines. Start it without -read-only to make one.</p>
+    </div>
+
+    <div v-else-if="!offer && shared.offerError" class="notice" role="alert">
       <AlertTriangle :size="20" aria-hidden="true" />
       <p><strong>Lodger can't load what you can choose from.</strong> {{ shared.offerError }}</p>
       <button class="button quiet" type="button" @click="refreshOffer()"><RefreshCw :size="18" aria-hidden="true" />Try again</button>

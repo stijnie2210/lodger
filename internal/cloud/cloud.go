@@ -16,6 +16,7 @@ type EngineInfo struct {
 	ScopeKind string `json:"scopeKind"`
 	Scope     string `json:"scope"`
 	Owners    bool   `json:"owners"`
+	ReadOnly  bool   `json:"readOnly,omitempty"`
 }
 
 type Engine interface {

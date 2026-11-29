@@ -33,10 +33,11 @@ chmod 600 ~/.one/one_auth
 | `-endpoint` | none, required | OpenNebula XML-RPC endpoint. Lodger ignores `ONE_XMLRPC` on purpose, so a variable you exported for the CLI never points it at a cloud you didn't name |
 | `-auth` | `$ONE_AUTH`, else `~/.one/one_auth` | File with `user:password` |
 | `-demo` | off | Use the demo engine instead |
+| `-read-only` | off | Only look: Lodger refuses to create, stop, start or delete machines and disks, and the UI hides those actions. Use it the first time you point Lodger at a cloud that matters |
 
 On start Lodger logs the OpenNebula version it connected to.
 
-Lodger acts with your cloud credentials. It shows your own machines by default; under Group it also shows your group's, and it can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
+Lodger acts with your cloud credentials. It shows your own machines by default; under Group it also shows your group's, and it can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first, or start with `-read-only`. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
 
 ## Use it with Incus
 

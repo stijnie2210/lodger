@@ -128,7 +128,7 @@ function open(m: Machine, event: MouseEvent) {
     <section v-else-if="machines && machines.length === 0 && showGroup" class="empty" aria-labelledby="empty-title">
       <h2 id="empty-title" class="section-title">No machines in your group</h2>
       <p class="muted">Nobody in your group has a machine yet, you included.</p>
-      <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
+      <RouterLink v-if="!shared.info?.readOnly" to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
 
     <section v-else-if="machines && machines.length === 0" class="empty" aria-labelledby="empty-title">
@@ -149,7 +149,7 @@ function open(m: Machine, event: MouseEvent) {
         />
       </div>
       <p v-if="owners" class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">Group</button>.</p>
-      <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
+      <RouterLink v-if="!shared.info?.readOnly" to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
 
     <template v-else-if="machines">

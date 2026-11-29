@@ -178,7 +178,7 @@ async function remove() {
       <div class="head">
         <h1 class="title name">{{ machine.name }}</h1>
         <StatusLine :machine="machine" :now="now" class="status" />
-        <div v-if="powerAction" class="power">
+        <div v-if="powerAction && !shared.info?.readOnly" class="power">
           <button
             type="button"
             class="button"
@@ -289,7 +289,7 @@ async function remove() {
         </div>
       </div>
 
-      <section class="delete-zone" aria-labelledby="danger-title">
+      <section v-if="!shared.info?.readOnly" class="delete-zone" aria-labelledby="danger-title">
         <h2 id="danger-title" class="section-title">Delete this machine</h2>
         <p class="muted">Deleting removes the machine and {{ diskSummary }}. It can't be undone.</p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>

@@ -93,7 +93,7 @@ async function remove(id: string, name: string) {
           </p>
           <p v-if="d.note" class="small muted">{{ d.note }}</p>
         </div>
-        <template v-if="d.removable">
+        <template v-if="d.removable && !shared.info?.readOnly">
           <div v-if="confirming === d.id" class="confirm" role="group" :aria-labelledby="`confirm-text-${d.id}`">
             <p :id="`confirm-text-${d.id}`" class="small"><strong>Remove {{ d.name }}?</strong> Everything on it is deleted.</p>
             <div class="confirm-actions">
@@ -124,7 +124,7 @@ async function remove(id: string, name: string) {
     </ul>
     <p v-if="removeError" class="error" role="alert">{{ removeError }}</p>
 
-    <form class="add" novalidate @submit.prevent="add">
+    <form v-if="!shared.info?.readOnly" class="add" novalidate @submit.prevent="add">
       <label for="disk-size" class="add-label">Add an empty disk, in GB</label>
       <div class="add-row">
         <input

@@ -3,6 +3,7 @@ export interface EngineInfo {
   scopeKind: string
   scope: string
   owners: boolean
+  readOnly?: boolean
 }
 
 export type Reach = 'public' | 'private' | 'none'
