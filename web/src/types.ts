@@ -122,6 +122,7 @@ export interface Machine {
   memoryMB: number
   diskMB?: number
   image: string
+  imageId?: string
   user: string
   addresses: Address[] | null
   created: string

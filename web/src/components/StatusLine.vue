@@ -5,6 +5,7 @@ import type { Machine } from '../types'
 
 const props = defineProps<{ machine: Machine; now: number }>()
 const tone = computed(() => {
+  if (props.machine.busy) return 'busy'
   switch (props.machine.status) {
     case 'running':
       return 'ok'

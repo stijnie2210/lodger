@@ -81,7 +81,7 @@ async function remove(id: string, name: string) {
   <section class="disks" aria-labelledby="disks-title">
     <div class="disks-head">
       <h2 id="disks-title" class="section-title">Disks</h2>
-      <p v-if="machine.busy" class="busy" role="status">{{ machine.busy }}…</p>
+      <p v-if="machine.busy === 'Changing a disk'" class="busy" role="status">{{ machine.busy }}…</p>
     </div>
     <ul class="list">
       <li v-for="d in machine.disks" :key="d.id" class="disk">

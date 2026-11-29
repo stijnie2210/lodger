@@ -19,6 +19,9 @@ const actionError = ref('')
 const points = computed(() => props.machine.restorePoints ?? [])
 const readOnly = computed(() => !!shared.info?.readOnly)
 const idle = computed(() => !props.machine.busy)
+const ownTask = computed(() =>
+  ['Saving a restore point', 'Restoring', 'Deleting a restore point'].includes(props.machine.busy ?? ''),
+)
 const canSave = computed(
   () => idle.value && (props.machine.status === 'running' || props.machine.status === 'stopped'),
 )
@@ -93,7 +96,7 @@ function isConfirming(p: RestorePoint, kind: 'restore' | 'delete') {
   <section class="points" aria-labelledby="points-title">
     <div class="points-head">
       <h2 id="points-title" class="section-title">Restore points</h2>
-      <p v-if="machine.busy" class="busy" role="status">{{ machine.busy }}…</p>
+      <p v-if="ownTask" class="busy" role="status">{{ machine.busy }}…</p>
     </div>
     <p class="small muted intro">
       A restore point saves the root disk as it is at that moment, so you can go back to it later. Extra disks aren't

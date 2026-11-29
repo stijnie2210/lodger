@@ -6,7 +6,7 @@ Engines: OpenNebula and Incus.
 
 ## Status
 
-Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, add and remove extra disks, save restore points and go back to them, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, against a provider's OpenNebula 6.10.5 (Ceph, Open vSwitch), and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
+Early. You can create machines (a preset size or your own CPU, memory and disk), follow them while they boot, connect, stop and start them, add and remove extra disks, save restore points and go back to them, change their CPU and memory, and delete them. The whole flow works against the built-in demo engine and has been run against OpenNebula 6.10.0.1 (Community Edition, miniONE) as a normal user in a group with a quota, against a provider's OpenNebula 6.10.5 (Ceph, Open vSwitch), and against Incus 6.0.5. See [Verifying on OpenNebula 6.10](#verifying-on-opennebula-610) for what that covered.
 
 ## Try it
 
@@ -37,7 +37,9 @@ chmod 600 ~/.one/one_auth
 
 On start Lodger logs the OpenNebula version it connected to.
 
-Lodger acts with your cloud credentials. It shows your own machines by default; under Group it also shows your group's, and it can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first, or start with `-read-only`. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
+Lodger acts with your cloud credentials. It shows your own machines by default; under Group it also shows your group's, and it can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first, or start with `-read-only`.
+
+Some changes need Lodger to stay connected while they run: resizing a running machine stops it and then starts it again from Lodger. Don't resize the machine your own connection to the cloud runs through, such as the VPN or firewall VM you reach the API over: once it stops, Lodger can't reach the cloud to start it again. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
 
 ## Use it with Incus
 
@@ -66,6 +68,7 @@ What Lodger does on Incus:
 - **Networks** are the managed networks your project can use. A restricted client can't read a network's config, so Lodger reads its subnet from the network's state. Incus leaves addressing to DHCP, so the number of free addresses is unknown.
 - **Extra disks are custom volumes** in the project's pool: a block volume for a VM, a filesystem mounted at `/mnt/data-N` for a container (on a `dir` pool its size isn't enforced). Removing a disk deletes its volume. They count toward `limits.disk`.
 - **Restore points are instance snapshots.** Restoring needs a stopped machine. Where the server supports `instance_snapshot_disk_only_restore`, Lodger restores only the disk; otherwise Incus restores the whole instance, including its devices, so Lodger only does that when the devices are the same as in the restore point, and never detaches a disk you added since. After such a full restore it puts the machine's CPU and memory limits back to what they were just before, so a restore never quietly changes the machine's size. Custom volumes (extra disks) aren't included. A restricted project blocks snapshots unless the provider sets `restricted.snapshots=allow`; Lodger reads that from the project and says so on the machine page.
+- **Resizing** sets `limits.cpu` and `limits.memory`. A container gets the new size live, without a restart; a running VM is stopped, resized and started again.
 - **Stopping and deleting** stop a running machine gracefully (up to 60 seconds); deleting then removes it. Starting a stopped machine is followed until it has an address again.
 
 For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a recent systemd (Debian 13, for instance) can hang on `systemd-networkd` because of AppArmor's restriction on unprivileged user namespaces; they never get an IPv4 address. Setting `security.nesting=true` (in a restricted project together with `restricted.containers.nesting=allow`) fixes that. Lodger shows such a machine as booting, not running.
@@ -79,6 +82,7 @@ For providers: on an Ubuntu 24.04 or later host, unprivileged containers with a 
 - **Stop is a graceful power-off** (ACPI) and start resumes the machine; how long a stop takes depends on the guest.
 - **Extra disks are volatile disks** (`TYPE=fs`, `DEV_PREFIX=vd`), empty and unformatted, that live and die with the machine. They count toward the `SYSTEM_DISK_SIZE` quota. While OpenNebula hotplugs a disk the machine shows as busy.
 - **Restore points are disk snapshots of the root disk** (`one.vm.disksnapshotcreate`), which works while the machine runs on storage that supports it (Ceph, qcow2). Restoring reverts the disk and needs a stopped machine. A snapshot counts the root disk's full size toward a disk quota: on qcow2 storage toward `SYSTEM_DISK_SIZE`, on Ceph toward the image datastore's quota. Lodger checks it fits in the tighter of the two before saving one. Extra disks aren't included.
+- **Resizing** a stopped machine changes `CPU`, `VCPU` and `MEMORY` at once (`one.vm.resize`, with quota enforced). A running machine is powered off gracefully, resized and resumed in the background; while that runs the machine shows as Resizing and can't be stopped or started. If it doesn't power off within five minutes, Lodger leaves it running at its old size and says so.
 - **Custom sizes** respect the template's `USER_INPUTS` ranges for `VCPU` and `MEMORY` when the provider set them. A custom disk size sets `SIZE` on the template's first disk (at least the image's size; persistent images aren't resized).
 - **Quota is the tightest of user and group**, with `-1` resolved to the default quota and `-2` as unlimited. Sizes that don't fit are shown, struck through, with the reason.
 - **Disk space is the tightest of `SYSTEM_DISK_SIZE` and the datastore quotas.** On Ceph, a machine's disk cloned from an image counts toward the image datastore's quota, which is often the one a provider sets.

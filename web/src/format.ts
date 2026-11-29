@@ -45,6 +45,7 @@ export function settled(s: Status): boolean {
 export function statusLine(m: Machine, now = Date.now()): string {
   const stage = m.progress.stages[m.progress.current]
   const label = stage?.label.toLowerCase() ?? ''
+  if (m.busy && m.status !== 'failed' && m.status !== 'unknown') return `${m.busy}…`
   switch (m.status) {
     case 'queued':
       return 'Queued, waiting for a host'

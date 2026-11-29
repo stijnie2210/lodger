@@ -10,6 +10,7 @@ import RouteLine from '../components/RouteLine.vue'
 import StatusLine from '../components/StatusLine.vue'
 import DiskList from '../components/DiskList.vue'
 import RestorePointList from '../components/RestorePointList.vue'
+import ResizeForm from '../components/ResizeForm.vue'
 import { useNow } from '../useNow'
 import { copyText } from '../clipboard'
 import { usePoll } from '../usePoll'
@@ -194,7 +195,7 @@ async function remove() {
             type="button"
             class="button"
             :class="{ quiet: powerAction.kind === 'stop' }"
-            :disabled="powerAction.disabled || powering"
+            :disabled="powerAction.disabled || powering || !!machine.busy"
             @click="power"
           >
             <Square v-if="powerAction.kind === 'stop'" :size="16" aria-hidden="true" />
@@ -265,35 +266,43 @@ async function remove() {
           </template>
         </section>
 
-        <section class="plate" aria-labelledby="plate-title">
-          <h2 id="plate-title" class="visually-hidden">Details</h2>
-          <dl>
-            <div><dt>Image</dt><dd>{{ machine.image || 'Unknown' }}</dd></div>
-            <div><dt>Size</dt><dd>{{ size(machine.cpu, machine.memoryMB) }}</dd></div>
-            <div>
-              <dt>Addresses</dt>
-              <dd>
-                <template v-if="machine.addresses?.length">
-                  <span v-for="a in machine.addresses" :key="a.ip" class="addr">
-                    <span class="mono">{{ a.ip }}</span>
-                    <span class="muted small">{{ reachText(a.reach) }}, on {{ a.network }}</span>
-                  </span>
-                </template>
-                <span v-else class="muted">None yet</span>
-              </dd>
-            </div>
-            <div><dt>Log in as</dt><dd class="mono">{{ machine.user || 'root' }}</dd></div>
-            <div v-if="shared.info?.owners !== false"><dt>Owner</dt><dd>{{ machine.mine ? 'You' : machine.owner || 'Someone else' }}</dd></div>
-            <div>
-              <dt>Created</dt>
-              <dd><time :datetime="machine.created" :title="stampTime(machine.created)">{{ ago(machine.created, now) }}</time></dd>
-            </div>
-            <div>
-              <dt>Reported by {{ shared.engine || 'the cloud' }}</dt>
-              <dd class="mono small">{{ machine.engineInfo || 'Nothing' }}</dd>
-            </div>
-          </dl>
-        </section>
+        <div class="side">
+          <section class="plate" aria-labelledby="plate-title">
+            <h2 id="plate-title" class="visually-hidden">Details</h2>
+            <dl>
+              <div><dt>Image</dt><dd>{{ machine.image || 'Unknown' }}</dd></div>
+              <div><dt>Size</dt><dd>{{ size(machine.cpu, machine.memoryMB) }}</dd></div>
+              <div>
+                <dt>Addresses</dt>
+                <dd>
+                  <template v-if="machine.addresses?.length">
+                    <span v-for="a in machine.addresses" :key="a.ip" class="addr">
+                      <span class="mono">{{ a.ip }}</span>
+                      <span class="muted small">{{ reachText(a.reach) }}, on {{ a.network }}</span>
+                    </span>
+                  </template>
+                  <span v-else class="muted">None yet</span>
+                </dd>
+              </div>
+              <div><dt>Log in as</dt><dd class="mono">{{ machine.user || 'root' }}</dd></div>
+              <div v-if="shared.info?.owners !== false"><dt>Owner</dt><dd>{{ machine.mine ? 'You' : machine.owner || 'Someone else' }}</dd></div>
+              <div>
+                <dt>Created</dt>
+                <dd><time :datetime="machine.created" :title="stampTime(machine.created)">{{ ago(machine.created, now) }}</time></dd>
+              </div>
+              <div>
+                <dt>Reported by {{ shared.engine || 'the cloud' }}</dt>
+                <dd class="mono small">{{ machine.engineInfo || 'Nothing' }}</dd>
+              </div>
+            </dl>
+          </section>
+          <ResizeForm
+            v-if="!shared.info?.readOnly"
+            :machine="machine"
+            @changed="poll.now()"
+            @announce="(t: string) => (announcement = t)"
+          />
+        </div>
 
         <div class="disks-slot">
           <DiskList :machine="machine" @changed="poll.now()" @announce="(t: string) => (announcement = t)" />
@@ -360,7 +369,7 @@ async function remove() {
   align-items: start;
 }
 .connect { grid-area: connect; }
-.plate { grid-area: plate; }
+.side { grid-area: plate; min-width: 0; }
 .disks-slot { grid-area: disks; min-width: 0; }
 .disks-slot :deep(.disks) { margin-top: 0; }
 
