@@ -28,6 +28,17 @@ export interface Image {
   kind: 'vm' | 'container'
   usable: boolean
   problem?: string
+  limits: Limits
+}
+
+export interface Limits {
+  minCPU: number
+  maxCPU: number
+  minMemoryMB: number
+  maxMemoryMB: number
+  minDiskMB: number
+  diskResizable: boolean
+  diskNote?: string
 }
 
 export interface Size {
@@ -35,6 +46,7 @@ export interface Size {
   name: string
   cpu: number
   memoryMB: number
+  diskMB?: number
   fits: boolean
 }
 
@@ -106,6 +118,7 @@ export interface Machine {
   engineInfo: string
   cpu: number
   memoryMB: number
+  diskMB?: number
   image: string
   user: string
   addresses: Address[] | null
@@ -123,4 +136,7 @@ export interface Spec {
   sizeId: string
   networkId: string
   keyId: string
+  cpu?: number
+  memoryMB?: number
+  diskGB?: number
 }

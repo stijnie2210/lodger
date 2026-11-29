@@ -48,7 +48,82 @@ watch(
 )
 
 const image = computed(() => offer.value?.images.find((i) => i.id === form.imageId))
-const size = computed(() => offer.value?.sizes.find((s) => s.id === form.sizeId))
+const presetSize = computed(() => offer.value?.sizes.find((s) => s.id === form.sizeId))
+
+const custom = reactive({ cpu: 2, memoryGB: 4, diskGB: '' as number | '' })
+const isCustom = computed(() => form.sizeId === 'custom')
+
+const bounds = computed(() => {
+  const l = image.value?.limits
+  const q = offer.value?.quota
+  const cpuLeft = !q || q.cpu.unlimited ? Infinity : q.cpu.max - q.cpu.used
+  const memLeftMB = !q || q.memoryMB.unlimited ? Infinity : q.memoryMB.max - q.memoryMB.used
+  const cpuMin = Math.max(1, l?.minCPU ?? 1)
+  const cpuMax = Math.min(l?.maxCPU ? l.maxCPU : Infinity, cpuLeft)
+  const memMinGB = Math.max(512, l?.minMemoryMB ?? 512) / 1024
+  const memMaxGB = Math.floor((Math.min(l?.maxMemoryMB ? l.maxMemoryMB : Infinity, memLeftMB) / 1024) * 2) / 2
+  return {
+    cpuMin,
+    cpuMax,
+    memMinGB,
+    memMaxGB,
+    diskResizable: Boolean(l?.diskResizable),
+    diskMinGB: Math.max(1, Math.ceil((l?.minDiskMB ?? 0) / 1024)),
+    diskNote: l?.diskNote ?? '',
+    cpuLimitedByQuota: cpuLeft < (l?.maxCPU || Infinity),
+    memLimitedByQuota: memLeftMB < (l?.maxMemoryMB || Infinity),
+  }
+})
+
+function rangeText(min: number, max: number, unit: string, quota: boolean): string {
+  if (max === Infinity) return `At least ${min} ${unit}.`
+  if (max < min) return `Your quota has no room for this image's minimum of ${min} ${unit}.`
+  return `${min} to ${max} ${unit}${quota ? ', limited by your quota' : ''}.`
+}
+
+const customSize = computed(() => ({
+  id: 'custom',
+  name: 'Custom',
+  cpu: Number(custom.cpu) || 0,
+  memoryMB: Math.round((Number(custom.memoryGB) || 0) * 2) * 512,
+  diskMB: custom.diskGB === '' || !bounds.value.diskResizable ? 0 : Number(custom.diskGB) * 1024,
+  fits: true,
+}))
+
+const size = computed(() => (isCustom.value ? customSize.value : presetSize.value))
+
+watch(
+  () => form.sizeId,
+  (next, prev) => {
+    if (next !== 'custom' || !prev) return
+    const from = offer.value?.sizes.find((s) => s.id === prev)
+    if (from) {
+      custom.cpu = from.cpu
+      custom.memoryGB = from.memoryMB / 1024
+    }
+  },
+)
+
+function checkCustom(): boolean {
+  const b = bounds.value
+  const c = customSize.value
+  if (!Number.isInteger(Number(custom.cpu)) || c.cpu < b.cpuMin || c.cpu > b.cpuMax) {
+    errors.cpu = `Choose a whole number of CPU. ${rangeText(b.cpuMin, b.cpuMax, 'CPU', b.cpuLimitedByQuota)}`
+  }
+  const gbValue = Number(custom.memoryGB)
+  if (!gbValue || Math.round(gbValue * 2) !== gbValue * 2 || gbValue < b.memMinGB || gbValue > b.memMaxGB) {
+    errors.memory = `Choose memory in steps of 0.5 GB. ${rangeText(b.memMinGB, b.memMaxGB, 'GB', b.memLimitedByQuota)}`
+  }
+  if (custom.diskGB !== '' && b.diskResizable) {
+    const d = Number(custom.diskGB)
+    if (!Number.isInteger(d) || d < b.diskMinGB) {
+      errors.disk = `Choose a whole number of GB, at least ${b.diskMinGB} GB, or leave it empty to keep the image's size.`
+    }
+  }
+  const first = ['cpu', 'memory', 'disk'].find((f) => errors[f])
+  if (first) focusField(first)
+  return !first
+}
 const network = computed(() => offer.value?.networks.find((n) => n.id === form.networkId))
 const key = computed(() => keys.value.find((k) => k.id === form.keyId))
 
@@ -99,6 +174,7 @@ function checkName() {
 const usage = computed(() => {
   const q = offer.value?.quota
   const s = size.value
+  if (s && s.id === 'custom' && (!s.cpu || !s.memoryMB)) return ''
   if (!q || !s) return ''
   const cpu = q.cpu.unlimited ? `${s.cpu} CPU` : `${s.cpu} of ${q.cpu.max - q.cpu.used} CPU`
   const mem = q.memoryMB.unlimited ? memory(s.memoryMB) : `${memory(s.memoryMB)} of ${memory(q.memoryMB.max - q.memoryMB.used)}`
@@ -131,9 +207,16 @@ async function submit() {
     focusField('name')
     return
   }
+  if (isCustom.value && !checkCustom()) return
   busy.value = true
   try {
-    const m = await api.create({ ...form })
+    const spec: Spec = { ...form }
+    if (isCustom.value) {
+      spec.cpu = customSize.value.cpu
+      spec.memoryMB = customSize.value.memoryMB
+      if (customSize.value.diskMB) spec.diskGB = customSize.value.diskMB / 1024
+    }
+    const m = await api.create(spec)
     refreshOffer()
     router.push({ name: 'machine', params: { id: m.id } })
   } catch (e) {
@@ -246,6 +329,81 @@ async function submit() {
                 <span v-if="!s.fits" :id="`size-${s.id}-why`" class="why small">{{ sizeReason(s) }}</span>
               </span>
             </label>
+            <label class="option" :class="{ chosen: isCustom }">
+              <input v-model="form.sizeId" type="radio" name="size" value="custom" />
+              <span class="option-text">
+                <span class="option-name">Custom</span>
+                <span class="spec">Your own CPU, memory and disk</span>
+              </span>
+            </label>
+          </div>
+          <div v-if="isCustom" class="custom">
+            <div class="custom-field">
+              <label for="custom-cpu">CPU</label>
+              <input
+                id="custom-cpu"
+                v-model.number="custom.cpu"
+                data-field="cpu"
+                class="text mono"
+                type="number"
+                inputmode="numeric"
+                step="1"
+                :min="bounds.cpuMin"
+                :max="bounds.cpuMax === Infinity ? undefined : bounds.cpuMax"
+                :aria-invalid="errors.cpu ? 'true' : undefined"
+                aria-describedby="custom-cpu-help"
+                @input="delete errors.cpu"
+              />
+              <p id="custom-cpu-help" :class="errors.cpu ? 'error' : 'muted help'">
+                {{ errors.cpu || rangeText(bounds.cpuMin, bounds.cpuMax, 'CPU', bounds.cpuLimitedByQuota) }}
+              </p>
+            </div>
+            <div class="custom-field">
+              <label for="custom-memory">Memory, in GB</label>
+              <input
+                id="custom-memory"
+                v-model.number="custom.memoryGB"
+                data-field="memory"
+                class="text mono"
+                type="number"
+                inputmode="decimal"
+                step="0.5"
+                :min="bounds.memMinGB"
+                :max="bounds.memMaxGB === Infinity ? undefined : bounds.memMaxGB"
+                :aria-invalid="errors.memory ? 'true' : undefined"
+                aria-describedby="custom-memory-help"
+                @input="delete errors.memory"
+              />
+              <p id="custom-memory-help" :class="errors.memory ? 'error' : 'muted help'">
+                {{ errors.memory || `Steps of 0.5 GB. ${rangeText(bounds.memMinGB, bounds.memMaxGB, 'GB', bounds.memLimitedByQuota)}` }}
+              </p>
+            </div>
+            <div class="custom-field">
+              <label for="custom-disk">Disk, in GB</label>
+              <input
+                id="custom-disk"
+                v-model.number="custom.diskGB"
+                data-field="disk"
+                class="text mono"
+                type="number"
+                inputmode="numeric"
+                step="1"
+                :min="bounds.diskMinGB"
+                :disabled="!bounds.diskResizable"
+                :placeholder="bounds.diskResizable ? 'Image default' : 'Not adjustable'"
+                :aria-invalid="errors.disk ? 'true' : undefined"
+                aria-describedby="custom-disk-help"
+                @input="delete errors.disk"
+              />
+              <p id="custom-disk-help" :class="errors.disk ? 'error' : 'muted help'">
+                {{
+                  errors.disk ||
+                  (bounds.diskResizable
+                    ? `Optional. At least ${bounds.diskMinGB} GB; a disk can only grow.`
+                    : bounds.diskNote || "This image's disk size can't be changed.")
+                }}
+              </p>
+            </div>
           </div>
         </fieldset>
 
@@ -322,7 +480,15 @@ async function submit() {
                 <span v-if="image" class="dd-note">{{ kindText(image.kind) }}</span>
               </dd>
             </div>
-            <div><dt>Size</dt><dd>{{ size ? sizeText(size.cpu, size.memoryMB) : 'Not chosen' }}</dd></div>
+            <div>
+              <dt>Size</dt>
+              <dd>
+                {{ size && size.cpu && size.memoryMB ? sizeText(size.cpu, size.memoryMB) : 'Not chosen' }}
+                <span v-if="isCustom" class="dd-note">
+                  Disk {{ customSize.diskMB ? memory(customSize.diskMB) : "as the image" }}
+                </span>
+              </dd>
+            </div>
             <div>
               <dt>Network</dt>
               <dd>
@@ -387,6 +553,19 @@ legend { padding: 0; margin-bottom: 12px; }
 .options { display: grid; gap: 8px; }
 .images { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .sizes { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+
+.custom {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+  padding: 20px;
+  background: var(--label);
+  border: 2px solid var(--ink);
+}
+.custom-field { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.custom-field label { font-weight: 700; font-stretch: var(--tight); }
+.custom-field .text { max-width: none; }
+.custom-field .text:disabled { background: var(--hall); border-color: var(--rule); color: var(--muted); }
 
 .option {
   display: flex;
@@ -459,6 +638,7 @@ legend { padding: 0; margin-bottom: 12px; }
   .label-wrap { position: static; }
 }
 @media (max-width: 560px) {
+  .custom { grid-template-columns: 1fr; padding: 16px; }
   .page { padding-top: 24px; }
   .title { margin-bottom: 24px; }
   .label { padding: 20px 16px; }

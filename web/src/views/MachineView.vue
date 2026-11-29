@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Check, Copy, Play, Square, Trash2 } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
-import { ago, reachText, settled, size, stampTime, statusLine } from '../format'
+import { ago, memory, reachText, settled, size, stampTime, statusLine } from '../format'
 import { refreshOffer, shared } from '../state'
 import type { Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
@@ -251,6 +251,7 @@ async function remove() {
           <dl>
             <div><dt>Image</dt><dd>{{ machine.image || 'Unknown' }}</dd></div>
             <div><dt>Size</dt><dd>{{ size(machine.cpu, machine.memoryMB) }}</dd></div>
+            <div v-if="machine.diskMB"><dt>Disk</dt><dd>{{ memory(machine.diskMB) }}</dd></div>
             <div>
               <dt>Addresses</dt>
               <dd>
