@@ -85,17 +85,21 @@ func TestMachine(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	cases := map[[2]string]cloud.Status{
-		{"PENDING", ""}:            cloud.StatusQueued,
-		{"ACTIVE", "PROLOG"}:       cloud.StatusStarting,
-		{"ACTIVE", "BOOT"}:         cloud.StatusStarting,
-		{"ACTIVE", "RUNNING"}:      cloud.StatusRunning,
-		{"ACTIVE", "BOOT_FAILURE"}: cloud.StatusFailed,
-		{"ACTIVE", "SHUTDOWN"}:     cloud.StatusStopping,
-		{"ACTIVE", "EPILOG"}:       cloud.StatusStopping,
-		{"ACTIVE", "UNKNOWN"}:      cloud.StatusUnknown,
-		{"POWEROFF", ""}:           cloud.StatusStopped,
-		{"CLONING_FAILURE", ""}:    cloud.StatusFailed,
-		{"DONE", ""}:               cloud.StatusDeleted,
+		{"PENDING", ""}:                 cloud.StatusQueued,
+		{"ACTIVE", "PROLOG"}:            cloud.StatusStarting,
+		{"ACTIVE", "BOOT"}:              cloud.StatusStarting,
+		{"ACTIVE", "RUNNING"}:           cloud.StatusRunning,
+		{"ACTIVE", "BOOT_FAILURE"}:      cloud.StatusFailed,
+		{"ACTIVE", "SHUTDOWN"}:          cloud.StatusDeleting,
+		{"ACTIVE", "EPILOG"}:            cloud.StatusDeleting,
+		{"ACTIVE", "CLEANUP_DELETE"}:    cloud.StatusDeleting,
+		{"ACTIVE", "SHUTDOWN_POWEROFF"}: cloud.StatusStopping,
+		{"ACTIVE", "EPILOG_STOP"}:       cloud.StatusStopping,
+		{"ACTIVE", "BOOT_POWEROFF"}:     cloud.StatusStarting,
+		{"ACTIVE", "UNKNOWN"}:           cloud.StatusUnknown,
+		{"POWEROFF", ""}:                cloud.StatusStopped,
+		{"CLONING_FAILURE", ""}:         cloud.StatusFailed,
+		{"DONE", ""}:                    cloud.StatusDeleted,
 	}
 	for in, want := range cases {
 		if got := status(in[0], in[1]); got != want {

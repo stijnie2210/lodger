@@ -14,6 +14,7 @@ const tone = computed(() => {
     case 'queued':
     case 'starting':
     case 'stopping':
+    case 'deleting':
       return 'busy'
     default:
       return ''

@@ -341,7 +341,7 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 
 	switch {
 	case p != nil && p.deleting:
-		m.Status = cloud.StatusStopping
+		m.Status = cloud.StatusDeleting
 		current = cloud.StageRunning
 	case p != nil && p.createErr != "":
 		m.Status = cloud.StatusFailed

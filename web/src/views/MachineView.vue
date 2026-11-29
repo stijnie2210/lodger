@@ -35,7 +35,7 @@ const poll = usePoll(async () => {
     return settled(m.status) ? 15000 : 1500
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
-      if (deleting.value || machine.value?.status === 'stopping') {
+      if (deleting.value || machine.value?.status === 'deleting') {
         refreshOffer()
         router.replace({ name: 'machines' })
         return 60000
@@ -234,7 +234,7 @@ async function remove() {
         <h2 id="danger-title" class="section-title">Delete this machine</h2>
         <p class="muted">Deleting removes the machine and its disk. It can't be undone.</p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
-        <div v-if="machine.status === 'stopping'" class="muted" role="status">Deleting. You'll go back to your machines once it's gone.</div>
+        <div v-if="machine.status === 'deleting'" class="muted" role="status">Deleting. You'll go back to your machines once it's gone.</div>
         <div v-else-if="!confirming">
           <button id="start-delete" class="button danger" type="button" @click="askDelete">
             <Trash2 :size="18" aria-hidden="true" />Delete machine

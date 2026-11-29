@@ -49,7 +49,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ = e.Machine(ctx, m.ID)
-	if m.Status != cloud.StatusStopping {
+	if m.Status != cloud.StatusDeleting {
 		t.Errorf("deleting machine: %+v", m)
 	}
 	c.advance(5 * time.Second)

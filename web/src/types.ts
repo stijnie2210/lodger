@@ -12,6 +12,7 @@ export type Status =
   | 'starting'
   | 'running'
   | 'stopping'
+  | 'deleting'
   | 'stopped'
   | 'failed'
   | 'unknown'

@@ -224,7 +224,9 @@ func status(state, lcm string) cloud.Status {
 		return cloud.StatusFailed
 	case lcm == "UNKNOWN":
 		return cloud.StatusUnknown
-	case strings.HasPrefix(lcm, "SHUTDOWN"), strings.HasPrefix(lcm, "EPILOG"), strings.HasPrefix(lcm, "CLEANUP"):
+	case lcm == "SHUTDOWN", lcm == "EPILOG", strings.HasPrefix(lcm, "CLEANUP"):
+		return cloud.StatusDeleting
+	case strings.HasPrefix(lcm, "SHUTDOWN_"), strings.HasPrefix(lcm, "EPILOG_"):
 		return cloud.StatusStopping
 	default:
 		return cloud.StatusStarting

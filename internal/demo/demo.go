@@ -132,7 +132,7 @@ func (e *Engine) view(en *entry) cloud.Machine {
 	m.EngineInfo = engineInfo[current]
 	switch {
 	case !en.deletedAt.IsZero():
-		m.Status = cloud.StatusStopping
+		m.Status = cloud.StatusDeleting
 		m.EngineInfo = "ACTIVE SHUTDOWN"
 	case failed:
 		m.Status = cloud.StatusFailed

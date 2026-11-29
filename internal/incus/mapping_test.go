@@ -136,7 +136,7 @@ func TestMachineStates(t *testing.T) {
 	if m := machine(running, "acme", &pendingState{since: time.Now(), deleteErr: "stop timed out"}, initDone); m.Status != cloud.StatusRunning || m.Problem != "Deleting failed: stop timed out" {
 		t.Errorf("failed delete keeps the real status: %s %q", m.Status, m.Problem)
 	}
-	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}, initUnknown); m.Status != cloud.StatusStopping {
+	if m := machine(inst, "acme", &pendingState{since: time.Now(), deleting: true}, initUnknown); m.Status != cloud.StatusDeleting {
 		t.Errorf("deleting: %s", m.Status)
 	}
 	p := pendingMachine("api-3", "acme", &pendingState{since: time.Now(), creating: true})

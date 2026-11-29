@@ -123,6 +123,7 @@ const (
 	StatusStarting Status = "starting"
 	StatusRunning  Status = "running"
 	StatusStopping Status = "stopping"
+	StatusDeleting Status = "deleting"
 	StatusStopped  Status = "stopped"
 	StatusFailed   Status = "failed"
 	StatusUnknown  Status = "unknown"

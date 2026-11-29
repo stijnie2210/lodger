@@ -55,6 +55,8 @@ export function statusLine(m: Machine, now = Date.now()): string {
     case 'failed':
       return `Failed while ${label === 'preparing disk' ? 'preparing its disk' : label === 'queued' ? 'waiting for a host' : label}`
     case 'stopping':
+      return 'Shutting down'
+    case 'deleting':
       return 'Shutting down and deleting'
     case 'stopped':
       return 'Stopped'
