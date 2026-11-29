@@ -15,7 +15,8 @@ const confirming = ref('')
 const deleting = ref(false)
 const error = ref('')
 
-const form = reactive({ name: '', url: '', user: '', alias: '', kind: 'container' as 'container' | 'vm' })
+const defaultServer = 'https://images.linuxcontainers.org'
+const form = reactive({ name: '', url: '', user: '', alias: '', server: defaultServer, kind: 'container' as 'container' | 'vm' })
 const touched = reactive({ name: false, user: false })
 const errors = reactive<Record<string, string>>({})
 const importing = ref(false)
@@ -32,9 +33,19 @@ const knownUsers: [string, string][] = [
   ['arch', 'arch'],
 ]
 
+function serverWord(server: string): string {
+  try {
+    const parts = new URL(server).hostname.split('.')
+    return parts.length > 1 ? parts[parts.length - 2] ?? '' : parts[0] ?? ''
+  } catch {
+    return ''
+  }
+}
+
 function slug(source: string): string {
   const last = (source.split('?')[0] ?? '').replace(/\/+$/, '')
-  const base = importKind.value === 'url' ? last.split('/').pop() ?? '' : last
+  let base = importKind.value === 'url' ? last.split('/').pop() ?? '' : last
+  if (importKind.value !== 'url' && /^[0-9]/.test(base)) base = `${serverWord(form.server)}-${base}`
   return base
     .replace(/\.(qcow2|img|raw)$/i, '')
     .toLowerCase()
@@ -44,7 +55,7 @@ function slug(source: string): string {
 }
 
 watch(
-  () => [form.url, form.alias],
+  () => [form.url, form.alias, form.server],
   () => {
     const source = importKind.value === 'url' ? form.url : form.alias
     if (!touched.name) form.name = slug(source)
@@ -107,10 +118,11 @@ async function submit() {
     const spec =
       importKind.value === 'url'
         ? { name: form.name, url: form.url, user: form.user }
-        : { name: form.name, alias: form.alias, kind: form.kind }
+        : { name: form.name, alias: form.alias, kind: form.kind, server: form.server === defaultServer ? '' : form.server }
     await api.importImage(spec)
     emit('announce', `Importing ${form.name}. It appears under New machine once it's downloaded.`)
     form.name = form.url = form.user = form.alias = ''
+    form.server = defaultServer
     touched.name = touched.user = false
     await refreshOffer()
   } catch (e) {
@@ -184,8 +196,9 @@ async function submit() {
           give, so it has to be reachable from there.
         </template>
         <template v-else>
-          An image from <span class="mono">images.linuxcontainers.org</span>, by its name there, such as
-          <span class="mono">debian/13/cloud</span>. Pick a cloud variant, so Lodger can put your key on it.
+          An image from an image server, by its name there, such as <span class="mono">debian/13/cloud</span> on
+          <span class="mono">images.linuxcontainers.org</span>. Pick a cloud variant, so Lodger can put your key on it.
+          Your provider's Incus downloads it.
         </template>
       </p>
       <div class="fields">
@@ -207,7 +220,29 @@ async function submit() {
             {{ errors.url || 'The full address, starting with https://.' }}
           </p>
         </div>
-        <div v-else class="field wide">
+        <div v-if="importKind !== 'url'" class="field wide">
+          <label for="import-server">Image server</label>
+          <input
+            id="import-server"
+            v-model.trim="form.server"
+            class="text mono"
+            type="url"
+            inputmode="url"
+            list="import-servers"
+            autocomplete="off"
+            spellcheck="false"
+            :aria-invalid="errors.server ? 'true' : undefined"
+            aria-describedby="import-server-help"
+            @input="delete errors.server"
+          />
+          <datalist id="import-servers">
+            <option value="https://images.linuxcontainers.org" />
+          </datalist>
+          <p id="import-server-help" :class="errors.server ? 'error' : 'small muted'">
+            {{ errors.server || 'images.linuxcontainers.org, or another simplestreams server Incus can read, such as your own mirror.' }}
+          </p>
+        </div>
+        <div v-if="importKind !== 'url'" class="field wide">
           <label for="import-alias">Image name on the server</label>
           <input
             id="import-alias"

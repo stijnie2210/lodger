@@ -45,7 +45,7 @@ export const api = {
     request<void>('DELETE', `/api/machines/${encodeURIComponent(id)}/disks/${encodeURIComponent(disk)}`),
   saveImage: (id: string, name: string) =>
     request<void>('POST', `/api/machines/${encodeURIComponent(id)}/image`, { name }),
-  importImage: (spec: { name: string; url?: string; user?: string; alias?: string; kind?: string }) =>
+  importImage: (spec: { name: string; url?: string; user?: string; alias?: string; kind?: string; server?: string }) =>
     request<void>('POST', '/api/images', spec),
   deleteImage: (image: string) => request<void>('DELETE', `/api/images/${encodeURIComponent(image)}`),
   resize: (id: string, cpu: number, memoryMB: number) =>

@@ -29,6 +29,8 @@ func TestValidateImport(t *testing.T) {
 		{ImportSpec{Name: "x", URL: good.URL, User: "Root User"}, ImportFromURL, "user"},
 		{ImportSpec{Name: "x", Alias: "rockylinux/9/cloud"}, ImportFromImageServer, "kind"},
 		{ImportSpec{Name: "x", Alias: "../etc", Kind: KindVM}, ImportFromImageServer, "alias"},
+		{ImportSpec{Name: "x", Alias: "24.04", Kind: KindVM, Server: "http://cloud-images.ubuntu.com/releases"}, ImportFromImageServer, "server"},
+		{ImportSpec{Name: "x", Alias: "24.04", Kind: KindVM, Server: "cloud-images.ubuntu.com"}, ImportFromImageServer, "server"},
 	}
 	for _, c := range cases {
 		if got := field(ValidateImport(c.spec, c.kind, o)); got != c.field {
@@ -41,6 +43,12 @@ func TestValidateImport(t *testing.T) {
 	var serr StateError
 	if err := ValidateImport(good, "", o); !errors.As(err, &serr) {
 		t.Errorf("an engine without import refuses: %v", err)
+	}
+	if err := ValidateImport(ImportSpec{Name: "noble", Alias: "24.04", Kind: KindContainer, Server: "https://cloud-images.ubuntu.com/releases/"}, ImportFromImageServer, o); err != nil {
+		t.Errorf("another image server: %v", err)
+	}
+	if ImageServer(ImportSpec{}) != DefaultImageServer || ImageServer(ImportSpec{Server: "https://cloud-images.ubuntu.com/releases/"}) != "https://cloud-images.ubuntu.com/releases" {
+		t.Error("image server default and trailing slash")
 	}
 	if GuessUser("https://cloud-images.ubuntu.com/noble/x.img") != "ubuntu" || GuessUser("debian-13-genericcloud-amd64.qcow2") != "debian" || GuessUser("mystery.img") != "" {
 		t.Error("guessing the user from the source")

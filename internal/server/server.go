@@ -176,7 +176,7 @@ func (s *Server) importImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "The request is not valid JSON for an image to import.", "")
 		return
 	}
-	spec.Name, spec.URL, spec.User, spec.Alias = strings.TrimSpace(spec.Name), strings.TrimSpace(spec.URL), strings.TrimSpace(spec.User), strings.TrimSpace(spec.Alias)
+	spec.Name, spec.URL, spec.User, spec.Alias, spec.Server = strings.TrimSpace(spec.Name), strings.TrimSpace(spec.URL), strings.TrimSpace(spec.User), strings.TrimSpace(spec.Alias), strings.TrimSpace(spec.Server)
 	if err := s.engine.ImportImage(r.Context(), spec); err != nil {
 		s.fail(w, err)
 		return

@@ -13,11 +13,12 @@ const (
 )
 
 type ImportSpec struct {
-	Name  string `json:"name"`
-	URL   string `json:"url,omitempty"`
-	User  string `json:"user,omitempty"`
-	Alias string `json:"alias,omitempty"`
-	Kind  Kind   `json:"kind,omitempty"`
+	Name   string `json:"name"`
+	URL    string `json:"url,omitempty"`
+	User   string `json:"user,omitempty"`
+	Alias  string `json:"alias,omitempty"`
+	Server string `json:"server,omitempty"`
+	Kind   Kind   `json:"kind,omitempty"`
 }
 
 var (
@@ -34,6 +35,13 @@ var knownUsers = []struct{ hint, user string }{
 	{"centos", "cloud-user"},
 	{"opensuse", "opensuse"},
 	{"arch", "arch"},
+}
+
+func ImageServer(spec ImportSpec) string {
+	if spec.Server == "" {
+		return DefaultImageServer
+	}
+	return strings.TrimRight(spec.Server, "/")
 }
 
 func GuessUser(source string) string {
@@ -65,6 +73,12 @@ func ValidateImport(spec ImportSpec, kind string, o Offer) error {
 			return ValidationError{"user", "Give the user the image's cloud-init creates, such as ubuntu or debian."}
 		}
 	case ImportFromImageServer:
+		if spec.Server != "" {
+			u, err := url.Parse(spec.Server)
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+				return ValidationError{"server", "Give the image server's address, starting with https://."}
+			}
+		}
 		if !aliasPattern.MatchString(spec.Alias) {
 			return ValidationError{"alias", "Give the image's name on the server, such as debian/13/cloud."}
 		}

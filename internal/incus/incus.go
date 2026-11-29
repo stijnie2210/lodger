@@ -780,7 +780,8 @@ func (e *Engine) ImportImage(ctx context.Context, spec cloud.ImportSpec) error {
 	if spec.Kind == cloud.KindVM {
 		imageType = typeVM
 	}
-	from := strings.TrimPrefix(cloud.DefaultImageServer, "https://") + "/" + spec.Alias
+	server := cloud.ImageServer(spec)
+	from := strings.TrimPrefix(server, "https://") + "/" + spec.Alias
 	e.mu.Lock()
 	if e.imports == nil {
 		e.imports = map[string]*importState{}
@@ -794,7 +795,7 @@ func (e *Engine) ImportImage(ctx context.Context, spec cloud.ImportSpec) error {
 	e.mu.Unlock()
 	post := api.ImagesPost{
 		Source: &api.ImagesPostSource{
-			ImageSource: api.ImageSource{Server: cloud.DefaultImageServer, Protocol: "simplestreams", Alias: spec.Alias, ImageType: imageType},
+			ImageSource: api.ImageSource{Server: server, Protocol: "simplestreams", Alias: spec.Alias, ImageType: imageType},
 			Type:        "image",
 			Mode:        "pull",
 		},
