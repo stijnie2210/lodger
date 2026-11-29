@@ -126,3 +126,6 @@ make test       # Go tests and the TypeScript check
 
 The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
 
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
