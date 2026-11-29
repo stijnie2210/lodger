@@ -59,6 +59,11 @@ func (r *recorder) DeleteRestorePoint(context.Context, string, string) error {
 	return nil
 }
 
+func (r *recorder) Resize(context.Context, string, int, int) error {
+	r.calls = append(r.calls, "resize")
+	return nil
+}
+
 func TestReadOnlyBlocksEveryWrite(t *testing.T) {
 	ctx := context.Background()
 	rec := &recorder{}
@@ -78,6 +83,7 @@ func TestReadOnlyBlocksEveryWrite(t *testing.T) {
 		e.SaveRestorePoint(ctx, "1", "x"),
 		e.Restore(ctx, "1", "2"),
 		e.DeleteRestorePoint(ctx, "1", "2"),
+		e.Resize(ctx, "1", 2, 2048),
 	}
 	for i, err := range errs {
 		var serr StateError

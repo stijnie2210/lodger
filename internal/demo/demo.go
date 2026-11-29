@@ -24,6 +24,7 @@ type entry struct {
 	nextPoint int
 	busyUntil time.Time
 	busyWith  string
+	imageID   string
 }
 
 const demoUser = "you"
@@ -126,7 +127,7 @@ func (e *Engine) add(spec cloud.Spec) *entry {
 	case "12":
 		m.Addresses = []cloud.Address{{IP: fmt.Sprintf("10.42.7.%d", e.nextIP), Version: 4, Reach: cloud.ReachPrivate, Network: "internal"}}
 	}
-	en := &entry{machine: m, createdAt: e.now(), failAt: -1}
+	en := &entry{machine: m, createdAt: e.now(), failAt: -1, imageID: img.ID}
 	e.machines[id] = en
 	return en
 }
@@ -178,6 +179,7 @@ func (e *Engine) view(en *entry) cloud.Machine {
 		m.Status = cloud.StatusStarting
 	}
 	m.Disks = append([]cloud.Disk{{ID: "0", Name: "Root disk", SizeMB: m.DiskMB, Root: true, Device: "/dev/vda"}}, en.disks...)
+	m.ImageID = en.imageID
 	m.RestorePoints = append([]cloud.RestorePoint{}, en.points...)
 	m.RestorePointMB = m.DiskMB
 	if e.now().Before(en.busyUntil) {
@@ -287,7 +289,11 @@ func (e *Engine) power(id string, allowed func(cloud.Status) error, apply func(*
 	if !ok {
 		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
 	}
-	if err := allowed(e.view(en).Status); err != nil {
+	m := e.view(en)
+	if err := cloud.NotBusy(m); err != nil {
+		return err
+	}
+	if err := allowed(m.Status); err != nil {
 		return err
 	}
 	apply(en)
@@ -338,6 +344,27 @@ func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 		}
 	}
 	return fmt.Errorf("%w: %s", cloud.ErrDiskNotFound, diskID)
+}
+
+func (e *Engine) Resize(ctx context.Context, id string, cpu, memoryMB int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	m := e.view(en)
+	size, err := cloud.ValidateResize(m, cloud.ImageByID(e.offer(), en.imageID), e.quota(), cpu, memoryMB)
+	if err != nil {
+		return err
+	}
+	en.machine.CPU, en.machine.MemoryMB = size.CPU, size.MemoryMB
+	if m.Status == cloud.StatusRunning {
+		en.stopAt = e.now()
+		en.startAt = e.now().Add(3 * time.Second)
+		en.busyUntil, en.busyWith = e.now().Add(7*time.Second), "Resizing"
+	}
+	return nil
 }
 
 func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {

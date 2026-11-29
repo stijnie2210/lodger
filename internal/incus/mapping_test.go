@@ -465,3 +465,13 @@ func TestSnapshotsBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestSizeConfig(t *testing.T) {
+	cfg := sizeConfig(cloud.Size{CPU: 2, MemoryMB: 1536})
+	if cfg["limits.cpu"] != "2" || cfg["limits.memory"] != "1536MiB" {
+		t.Errorf("%v", cfg)
+	}
+	if parseMemoryMB(cfg["limits.memory"]) != 1536 {
+		t.Error("Lodger reads back what it writes")
+	}
+}

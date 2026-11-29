@@ -39,6 +39,7 @@ type Engine struct {
 	mu      sync.Mutex
 	resumed map[int]time.Time
 	gates   map[string]gateCheck
+	jobs    map[int]job
 	http    *http.Client
 	netLock map[string]*sync.Mutex
 }
@@ -66,7 +67,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}, gates: map[string]gateCheck{}, http: &http.Client{Timeout: 3 * time.Second}}, nil
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}, netLock: map[string]*sync.Mutex{}, gates: map[string]gateCheck{}, jobs: map[int]job{}, http: &http.Client{Timeout: 3 * time.Second}}, nil
 }
 
 func readAuth(path string) (string, string, error) {
@@ -186,7 +187,9 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	names := e.imageNames(ctx)
 	out := make([]cloud.Machine, 0, len(pool.VMs))
 	for i := range pool.VMs {
-		out = append(out, machineWith(&pool.VMs[i], names, e.user, time.Now(), e.resumedAt(pool.VMs[i].ID), e.oneGateDown))
+		m := machineWith(&pool.VMs[i], names, e.user, time.Now(), e.resumedAt(pool.VMs[i].ID), e.oneGateDown)
+		e.withJob(pool.VMs[i].ID, &m)
+		out = append(out, m)
 	}
 	return out, nil
 }
@@ -203,7 +206,9 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machineWith(v, e.imageNames(ctx), e.user, time.Now(), e.resumedAt(n), e.oneGateDown), nil
+	m := machineWith(v, e.imageNames(ctx), e.user, time.Now(), e.resumedAt(n), e.oneGateDown)
+	e.withJob(n, &m)
+	return m, nil
 }
 
 func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
@@ -283,6 +288,9 @@ func (e *Engine) Stop(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if err := cloud.NotBusy(m); err != nil {
+		return err
+	}
 	if err := cloud.CanStop(m.Status); err != nil {
 		return err
 	}
@@ -296,6 +304,9 @@ func (e *Engine) Stop(ctx context.Context, id string) error {
 func (e *Engine) Start(ctx context.Context, id string) error {
 	m, err := e.Machine(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := cloud.NotBusy(m); err != nil {
 		return err
 	}
 	if err := cloud.CanStart(m.Status); err != nil {
@@ -346,6 +357,115 @@ func (e *Engine) oneGateDown(endpoint string) bool {
 	e.gates[endpoint] = gateCheck{at: time.Now(), down: down}
 	e.mu.Unlock()
 	return down
+}
+
+type job struct {
+	task    string
+	problem string
+	at      time.Time
+}
+
+const (
+	jobProblemShown = 15 * time.Minute
+	resizeStopLimit = 5 * time.Minute
+)
+
+func (e *Engine) withJob(id int, m *cloud.Machine) {
+	e.mu.Lock()
+	j, ok := e.jobs[id]
+	e.mu.Unlock()
+	if !ok {
+		return
+	}
+	if j.task != "" {
+		m.Busy = j.task
+	}
+	if j.problem != "" && time.Since(j.at) < jobProblemShown {
+		m.Problem = j.problem
+	}
+}
+
+func (e *Engine) setJob(id int, task, problem string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if task == "" && problem == "" {
+		delete(e.jobs, id)
+		return
+	}
+	e.jobs[id] = job{task: task, problem: problem, at: time.Now()}
+}
+
+func resizeTemplate(size cloud.Size) string {
+	return fmt.Sprintf("CPU=%d\nVCPU=%d\nMEMORY=%d", size.CPU, size.CPU, size.MemoryMB)
+}
+
+func (e *Engine) Resize(ctx context.Context, id string, cpu, memoryMB int) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	size, err := cloud.ValidateResize(m, cloud.ImageByID(offer, m.ImageID), offer.Quota, cpu, memoryMB)
+	if err != nil {
+		return err
+	}
+	n, _ := parseID(id)
+	ctl := e.ctrl.VM(n)
+	if m.Status == cloud.StatusStopped {
+		e.setJob(n, "", "")
+		if err := ctl.ResizeContext(ctx, resizeTemplate(size), true); err != nil {
+			return fmt.Errorf("resizing machine %s: %w", id, err)
+		}
+		return nil
+	}
+	if err := ctl.PoweroffContext(ctx); err != nil {
+		return fmt.Errorf("stopping machine %s to resize it: %w", id, err)
+	}
+	e.setJob(n, "Resizing", "")
+	go e.finishResize(n, size)
+	return nil
+}
+
+func (e *Engine) finishResize(n int, size cloud.Size) {
+	ctx, cancel := context.WithTimeout(context.Background(), resizeStopLimit+2*time.Minute)
+	defer cancel()
+	ctl := e.ctrl.VM(n)
+	deadline := time.Now().Add(resizeStopLimit)
+	for {
+		v, err := ctl.InfoContext(ctx, false)
+		if err == nil {
+			if state, _, _ := v.StateString(); state == "POWEROFF" {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			e.setJob(n, "", "The machine didn't stop within five minutes, so Lodger didn't resize it.")
+			return
+		}
+		time.Sleep(3 * time.Second)
+	}
+	if err := ctl.ResizeContext(ctx, resizeTemplate(size), true); err != nil {
+		slog.Error("resize failed", "id", n, "err", err)
+		e.setJob(n, "", "Resizing failed, so the machine kept its size and is stopped. Start it when you're ready. "+err.Error())
+		return
+	}
+	if v, err := ctl.InfoContext(ctx, false); err == nil && reportsReady(v) {
+		if err := ctl.UpdateContext(ctx, `READY="NO"`, parameters.Merge); err != nil {
+			slog.Warn("could not reset READY before starting", "id", n, "err", err)
+		}
+	}
+	if err := ctl.ResumeContext(ctx); err != nil {
+		slog.Error("start after resize failed", "id", n, "err", err)
+		e.setJob(n, "", "The machine was resized but didn't start again. Start it yourself. "+err.Error())
+		return
+	}
+	e.mu.Lock()
+	e.resumed[n] = time.Now()
+	e.mu.Unlock()
+	e.setJob(n, "", "")
 }
 
 func (e *Engine) resumedAt(id int) time.Time {

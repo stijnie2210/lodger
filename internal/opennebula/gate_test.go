@@ -1,6 +1,7 @@
 package opennebula
 
 import (
+	"github.com/stijnie2210/lodger/internal/cloud"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,5 +34,38 @@ func TestOneGateDownOnlyOnServerErrors(t *testing.T) {
 	}
 	if e.oneGateDown("") {
 		t.Error("no endpoint, nothing to check")
+	}
+}
+
+func TestJobOverlay(t *testing.T) {
+	e := &Engine{jobs: map[int]job{}}
+	m := cloud.Machine{Status: cloud.StatusStopped}
+	e.withJob(7, &m)
+	if m.Busy != "" || m.Problem != "" {
+		t.Errorf("no job, no change: %+v", m)
+	}
+	e.setJob(7, "Resizing", "")
+	e.withJob(7, &m)
+	if m.Busy != "Resizing" {
+		t.Errorf("busy while resizing: %q", m.Busy)
+	}
+	e.setJob(7, "", "Resizing failed")
+	m = cloud.Machine{}
+	e.withJob(7, &m)
+	if m.Busy != "" || m.Problem != "Resizing failed" {
+		t.Errorf("a failed job leaves a problem: %+v", m)
+	}
+	e.jobs[7] = job{problem: "old", at: time.Now().Add(-jobProblemShown - time.Minute)}
+	m = cloud.Machine{}
+	e.withJob(7, &m)
+	if m.Problem != "" {
+		t.Errorf("an old problem is no longer shown: %q", m.Problem)
+	}
+	e.setJob(7, "", "")
+	if _, ok := e.jobs[7]; ok {
+		t.Error("clearing removes the job")
+	}
+	if got := resizeTemplate(cloud.Size{CPU: 2, MemoryMB: 1536}); got != "CPU=2\nVCPU=2\nMEMORY=1536" {
+		t.Errorf("resize template = %q", got)
 	}
 }

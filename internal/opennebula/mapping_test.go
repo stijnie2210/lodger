@@ -68,6 +68,9 @@ func TestMachine(t *testing.T) {
 	load(t, "vm.xml", &v)
 
 	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"}, "tenant", time.Now(), time.Time{})
+	if m.ImageID != "210" {
+		t.Errorf("ImageID = %q, want the template id", m.ImageID)
+	}
 	if m.Status != cloud.StatusRunning || m.CPU != 2 || m.MemoryMB != 4096 || m.User != "ubuntu" || m.Image != "Ubuntu 26.04" {
 		t.Errorf("machine: %+v", m)
 	}

@@ -368,6 +368,7 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 	m.CPU, _ = strconv.Atoi(configValue(inst.Instance, "limits.cpu"))
 	m.DiskMB = parseMemoryMB(inst.ExpandedDevices["root"]["size"])
 	m.MemoryMB = parseMemoryMB(configValue(inst.Instance, "limits.memory"))
+	m.ImageID = configValue(inst.Instance, "volatile.base_image")
 
 	var stamps [4]*time.Time
 	stamps[cloud.StageQueued] = cloud.Stamp(inst.CreatedAt)
@@ -468,6 +469,10 @@ func snapshotsBlocked(projectConfig map[string]string) bool {
 }
 
 var sizeKeys = []string{"limits.cpu", "limits.memory"}
+
+func sizeConfig(size cloud.Size) map[string]string {
+	return map[string]string{"limits.cpu": strconv.Itoa(size.CPU), "limits.memory": strconv.Itoa(size.MemoryMB) + "MiB"}
+}
 
 func sizeOf(config map[string]string) map[string]string {
 	out := map[string]string{}

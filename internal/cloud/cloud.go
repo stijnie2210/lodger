@@ -34,6 +34,7 @@ type Engine interface {
 	SaveRestorePoint(ctx context.Context, id, name string) error
 	Restore(ctx context.Context, id, restorePointID string) error
 	DeleteRestorePoint(ctx context.Context, id, restorePointID string) error
+	Resize(ctx context.Context, id string, cpu, memoryMB int) error
 }
 
 type Offer struct {
@@ -185,6 +186,7 @@ type Machine struct {
 	DiskMB     int       `json:"diskMB,omitempty"`
 	Disks      []Disk    `json:"disks"`
 	Image      string    `json:"image"`
+	ImageID    string    `json:"imageId,omitempty"`
 	User       string    `json:"user"`
 	Addresses  []Address `json:"addresses"`
 	Created    time.Time `json:"created"`

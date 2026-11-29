@@ -286,3 +286,40 @@ func TestRestorePoints(t *testing.T) {
 		t.Errorf("after deleting: %+v", m.RestorePoints)
 	}
 }
+
+func TestResize(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
+	e := New(t.TempDir(), c.now)
+	ms, _ := e.Machines(ctx, false)
+	var id string
+	for _, m := range ms {
+		if m.Name == "web-1" {
+			id = m.ID
+		}
+	}
+	before, _ := e.Offer(ctx)
+	var verr cloud.ValidationError
+	if err := e.Resize(ctx, id, 2, 4096); !errors.As(err, &verr) {
+		t.Errorf("same size: %v", err)
+	}
+	if err := e.Resize(ctx, id, 4, 6144); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := e.Machine(ctx, id)
+	if m.CPU != 4 || m.MemoryMB != 6144 || m.Busy != "Resizing" || m.ImageID != "1" {
+		t.Errorf("after resize: %d CPU %d MB busy=%q image=%q", m.CPU, m.MemoryMB, m.Busy, m.ImageID)
+	}
+	var serr cloud.StateError
+	if err := e.Stop(ctx, id); !errors.As(err, &serr) {
+		t.Errorf("stopping while resizing must be refused: %v", err)
+	}
+	after, _ := e.Offer(ctx)
+	if after.Quota.CPU.Used-before.Quota.CPU.Used != 2 || after.Quota.MemoryMB.Used-before.Quota.MemoryMB.Used != 2048 {
+		t.Errorf("quota follows the new size: %+v -> %+v", before.Quota, after.Quota)
+	}
+	c.advance(8 * time.Second)
+	if m, _ := e.Machine(ctx, id); m.Status != cloud.StatusRunning || m.Busy != "" {
+		t.Errorf("running again: %s %q", m.Status, m.Busy)
+	}
+}

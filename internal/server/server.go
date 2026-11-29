@@ -32,6 +32,7 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 	mux.HandleFunc("POST /api/machines/{id}/start", s.power("start"))
 	mux.HandleFunc("POST /api/machines/{id}/disks", s.addDisk)
 	mux.HandleFunc("DELETE /api/machines/{id}/disks/{disk}", s.removeDisk)
+	mux.HandleFunc("POST /api/machines/{id}/resize", s.resize)
 	mux.HandleFunc("POST /api/machines/{id}/restore-points", s.saveRestorePoint)
 	mux.HandleFunc("POST /api/machines/{id}/restore-points/{rp}/restore", s.restore)
 	mux.HandleFunc("DELETE /api/machines/{id}/restore-points/{rp}", s.deleteRestorePoint)
@@ -142,6 +143,26 @@ func (s *Server) removeDisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("disk removed", "id", id, "disk", disk)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) resize(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		CPU      int `json:"cpu"`
+		MemoryMB int `json:"memoryMB"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Send the new size as cpu and memoryMB.", "")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.engine.Resize(r.Context(), id, body.CPU, body.MemoryMB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("machine resize", "id", id, "cpu", body.CPU, "memoryMB", body.MemoryMB)
 	w.WriteHeader(http.StatusAccepted)
 }
 

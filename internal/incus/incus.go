@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"sort"
@@ -378,7 +379,7 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 }
 
 func (p *pendingState) busy() bool {
-	return p.creating || p.deleting || p.stopping || p.starting
+	return p.creating || p.deleting || p.stopping || p.starting || p.task != ""
 }
 
 func (e *Engine) Stop(ctx context.Context, id string) error {
@@ -392,6 +393,9 @@ func (e *Engine) Start(ctx context.Context, id string) error {
 func (e *Engine) power(ctx context.Context, id string, allowed func(cloud.Status) error, action string, mark func(*pendingState), failure string) error {
 	m, err := e.Machine(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := cloud.NotBusy(m); err != nil {
 		return err
 	}
 	if err := allowed(m.Status); err != nil {
@@ -575,6 +579,92 @@ func (e *Engine) during(id, task string, run func() error) error {
 		e.mu.Unlock()
 	}()
 	return run()
+}
+
+func (e *Engine) Resize(ctx context.Context, id string, cpu, memoryMB int) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	size, err := cloud.ValidateResize(m, cloud.ImageByID(offer, m.ImageID), offer.Quota, cpu, memoryMB)
+	if err != nil {
+		return err
+	}
+	inst, _, err := e.client.GetInstance(id)
+	if err != nil {
+		return err
+	}
+	if inst.Type != typeVM || m.Status == cloud.StatusStopped {
+		return e.during(id, "Resizing", func() error { return e.applySize(id, size) })
+	}
+	e.mu.Lock()
+	p, had := e.pending[id]
+	if had && p.busy() {
+		e.mu.Unlock()
+		return cloud.StateError{Message: "This machine is busy with something else. Try again in a moment."}
+	}
+	if !had {
+		p = &pendingState{since: time.Now()}
+		e.pending[id] = p
+	}
+	p.task, p.actionErr = "Resizing", ""
+	e.mu.Unlock()
+	go func() {
+		err := e.stopResizeStart(id, size)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		p.task = ""
+		if err != nil {
+			e.log.Error("resize failed", "name", id, "err", err)
+			p.actionErr = err.Error()
+			return
+		}
+		if !p.busy() && !p.disking && p.createErr == "" {
+			delete(e.pending, id)
+		}
+	}()
+	return nil
+}
+
+func (e *Engine) applySize(id string, size cloud.Size) error {
+	inst, etag, err := e.client.GetInstance(id)
+	if err != nil {
+		return err
+	}
+	put := inst.Writable()
+	maps.Copy(put.Config, sizeConfig(size))
+	op, err := e.client.UpdateInstance(id, put, etag)
+	if err == nil {
+		err = op.Wait()
+	}
+	if err != nil {
+		return fmt.Errorf("resizing %s: %w", id, err)
+	}
+	return nil
+}
+
+func (e *Engine) stopResizeStart(id string, size cloud.Size) error {
+	state := func(action string) error {
+		op, err := e.client.UpdateInstanceState(id, api.InstanceStatePut{Action: action, Timeout: 60}, "")
+		if err == nil {
+			err = op.Wait()
+		}
+		return err
+	}
+	if err := state("stop"); err != nil {
+		return fmt.Errorf("Stopping to resize failed, so the machine kept its size: %w", err)
+	}
+	if err := e.applySize(id, size); err != nil {
+		return fmt.Errorf("Resizing failed, so the machine kept its size and is stopped. Start it when you're ready. %w", err)
+	}
+	if err := state("start"); err != nil {
+		return fmt.Errorf("The machine was resized but didn't start again. Start it yourself. %w", err)
+	}
+	return nil
 }
 
 func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {

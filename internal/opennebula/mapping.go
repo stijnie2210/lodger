@@ -288,6 +288,7 @@ func machineWith(v *vm.VM, imageNames map[string]string, user string, now, resum
 		Mine:       v.UName == user,
 	}
 	if id, err := v.Template.GetStr("TEMPLATE_ID"); err == nil {
+		m.ImageID = id
 		m.Image = imageNames[id]
 	}
 	for _, nic := range v.Template.GetNICs() {
