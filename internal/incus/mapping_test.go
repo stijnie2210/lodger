@@ -519,9 +519,16 @@ func TestFreshMachineIDForSavedImages(t *testing.T) {
 	if !vm.Start || !strings.Contains(vm.Config[userDataKey], `"bootcmd":[["cloud-init-per","instance","lodger-machine-id"`) {
 		t.Errorf("a VM from a saved image resets its machine ID once through cloud-init: start=%v %s", vm.Start, vm.Config[userDataKey])
 	}
+	var nc map[string]any
+	if err := json.Unmarshal([]byte(vm.Config[networkKey]), &nc); err != nil || !strings.Contains(vm.Config[networkKey], `"dhcp-identifier":"mac"`) {
+		t.Errorf("a VM from a saved image asks DHCP by MAC, because its first boot still has the copied machine ID: %v %s", err, vm.Config[networkKey])
+	}
+	if _, ok := ct.Config[networkKey]; ok {
+		t.Error("a container gets a clean machine ID before it boots, so it keeps the default network config")
+	}
 	for _, typ := range []string{"container", typeVM} {
 		p, _ := instancesPost(spec, official, typ, size, "ssh-ed25519 AAAA k", "default")
-		if !p.Start || strings.Contains(p.Config[userDataKey], "machine-id") {
+		if _, ok := p.Config[networkKey]; !p.Start || strings.Contains(p.Config[userDataKey], "machine-id") || ok {
 			t.Errorf("%s from an official image is left as it was", typ)
 		}
 	}

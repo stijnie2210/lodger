@@ -18,6 +18,7 @@ import (
 const (
 	loginKey    = "user.lodger.login"
 	userDataKey = "cloud-init.user-data"
+	networkKey  = "cloud-init.network-config"
 	typeVM      = "virtual-machine"
 )
 
@@ -600,6 +601,8 @@ func pendingMachine(name, project string, p *pendingState) cloud.Machine {
 
 const machineIDReset = "command -v systemd-machine-id-setup >/dev/null || exit 0; rm -f /etc/machine-id && systemd-machine-id-setup"
 
+const dhcpByMAC = `{"version":2,"ethernets":{"lodger-en":{"match":{"name":"en*"},"dhcp4":true,"dhcp-identifier":"mac"},"lodger-eth":{"match":{"name":"eth*"},"dhcp4":true,"dhcp-identifier":"mac"}}}`
+
 func needsMachineIDReset(img cloud.Image, imgType string) bool {
 	return img.SavedFrom != "" && imgType != typeVM
 }
@@ -643,7 +646,7 @@ func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.
 	if isVM {
 		t = api.InstanceTypeVM
 	}
-	return api.InstancesPost{
+	post := api.InstancesPost{
 		Name:   spec.Name,
 		Type:   t,
 		Source: api.InstanceSource{Type: "image", Fingerprint: img.ID},
@@ -658,5 +661,9 @@ func instancesPost(spec cloud.Spec, img cloud.Image, imgType string, size cloud.
 			},
 			Devices: devices,
 		},
-	}, nil
+	}
+	if saved && isVM {
+		post.Config[networkKey] = dhcpByMAC
+	}
+	return post, nil
 }
