@@ -4,7 +4,10 @@ import { X } from 'lucide-vue-next'
 import { stampTime } from '../format'
 import type { Progress, Status } from '../types'
 
-const props = withDefaults(defineProps<{ progress: Progress; status: Status; full?: boolean }>(), { full: false })
+const props = withDefaults(
+  defineProps<{ progress: Progress; status: Status; full?: boolean; label?: string; notes?: string[] }>(),
+  { full: false, label: 'Progress', notes: () => [] },
+)
 
 const active = computed(() => props.status === 'queued' || props.status === 'starting')
 
@@ -43,7 +46,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 </script>
 
 <template>
-  <ol class="route" :class="{ full }" aria-label="Progress">
+  <ol class="route" :class="{ full }" :aria-label="label">
     <li
       v-for="(s, i) in progress.stages"
       :key="s.label"
@@ -57,6 +60,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
         <span class="label">{{ s.label }}</span>
         <span class="visually-hidden">, {{ describe[state(i)] }}</span>
         <time v-if="s.at && full" class="mono" :datetime="s.at">{{ stampTime(s.at) }}</time>
+        <span v-if="full && notes[i]" class="note">{{ notes[i] }}</span>
       </span>
     </li>
   </ol>
@@ -113,6 +117,7 @@ li.now::after, li.failed::after, li.ahead::after {
 .failed .label { color: var(--fail); }
 .now .label { color: var(--route-ink); }
 time { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.note { font-size: 14px; color: var(--muted); margin-top: 4px; max-width: 24ch; line-height: 1.4; }
 
 .fresh .stop { animation: stamp 520ms cubic-bezier(0.16, 1, 0.3, 1); }
 .fresh time { animation: ink 700ms cubic-bezier(0.16, 1, 0.3, 1); }

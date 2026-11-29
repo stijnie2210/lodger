@@ -1,4 +1,10 @@
-import type { Limit, Machine, Status } from './types'
+import type { Limit, Machine, Progress, Status } from './types'
+
+export const stageLabels = ['Queued', 'Preparing disk', 'Booting', 'Running']
+
+export function routeAhead(): Progress {
+  return { stages: stageLabels.map((label) => ({ label })), current: -1, failed: false }
+}
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AlertTriangle, Check, Copy, Plus, RefreshCw } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
-import { ago, memory, reachText, settled, size, statusLine } from '../format'
+import { ago, memory, reachText, routeAhead, settled, size, statusLine } from '../format'
 import { refreshOffer, shared } from '../state'
 import type { Address, Machine } from '../types'
 import RouteLine from '../components/RouteLine.vue'
@@ -134,6 +134,20 @@ function open(m: Machine, event: MouseEvent) {
     <section v-else-if="machines && machines.length === 0" class="empty" aria-labelledby="empty-title">
       <h2 id="empty-title" class="section-title">No machines yet</h2>
       <p class="muted">{{ room }} Pick an image, a size and a network, and Lodger hands you the SSH command.</p>
+      <div class="empty-route">
+        <RouteLine
+          :progress="routeAhead()"
+          status="queued"
+          full
+          label="The route every new machine takes"
+          :notes="[
+            'Waits for a host with room.',
+            'Its image is copied to a disk.',
+            'It starts and gets your SSH key.',
+            'The SSH command works.',
+          ]"
+        />
+      </div>
       <p v-if="owners" class="muted">Machines made by others in your group are under <button type="button" class="link" @click="setScope(true)">Group</button>.</p>
       <RouterLink to="/new" class="button"><Plus :size="20" aria-hidden="true" />New machine</RouterLink>
     </section>
@@ -221,8 +235,9 @@ function open(m: Machine, event: MouseEvent) {
   display: grid;
   gap: 16px;
   justify-items: start;
-  max-width: 720px;
+  max-width: 880px;
 }
+.empty-route { width: 100%; margin: 12px 0 8px; }
 
 .columns, .row {
   display: grid;
