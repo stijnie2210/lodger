@@ -20,12 +20,17 @@ func newTestServer(t *testing.T) http.Handler {
 		"assets/app-abc.js": {Data: []byte("console.log(1)")},
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(demo.New(t.TempDir(), nil), assets, log, []string{"localhost", "127.0.0.1", "::1"})
+	return New(demo.New(t.TempDir(), nil), assets, log, []string{"localhost", "127.0.0.1", "::1"}, testToken)
 }
+
+const testToken = "test-token-0123456789abcdefghijklmnopqrstu"
 
 func do(h http.Handler, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	req.Host = "127.0.0.1:7878"
+	if _, set := headers["Authorization"]; !set {
+		req.Header.Set("Authorization", "Bearer "+testToken)
+	}
 	for k, v := range headers {
 		if k == "Host" {
 			req.Host = v
@@ -225,5 +230,35 @@ func TestSecurityHeaders(t *testing.T) {
 	rec := do(h, "GET", "/api/offer", "", map[string]string{"Host": "evil.example"})
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("a foreign host is refused before anything else: %d", rec.Code)
+	}
+}
+
+func TestTokenGuardsTheAPI(t *testing.T) {
+	h := newTestServer(t)
+	for _, auth := range []string{"", "Bearer wrong", "Bearer " + testToken + "x", "Basic " + testToken, testToken} {
+		for _, req := range [][2]string{{"GET", "/api/machines"}, {"GET", "/api/offer"}, {"DELETE", "/api/machines/100"}, {"POST", "/api/machines/100/stop"}} {
+			if rec := do(h, req[0], req[1], "", map[string]string{"Authorization": auth}); rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s with %q: %d, want 401", req[0], req[1], auth, rec.Code)
+			}
+		}
+	}
+	if rec := do(h, "GET", "/api/machines", "", nil); rec.Code != http.StatusOK {
+		t.Errorf("with the token: %d", rec.Code)
+	}
+	for _, path := range []string{"/", "/assets/app-abc.js", "/machines/100"} {
+		if rec := do(h, "GET", path, "", map[string]string{"Authorization": ""}); rec.Code != http.StatusOK {
+			t.Errorf("the page itself loads without the token, so it can ask for it: %s %d", path, rec.Code)
+		}
+	}
+	if rec := do(h, "GET", "/api/machines", "", map[string]string{"Authorization": "", "Host": "evil.example"}); rec.Code != http.StatusForbidden {
+		t.Errorf("a foreign host is still refused first: %d", rec.Code)
+	}
+}
+
+func TestNoTokenMeansOpen(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := New(demo.New(t.TempDir(), nil), fstest.MapFS{"index.html": {Data: []byte("x")}}, log, []string{"127.0.0.1"}, "")
+	if rec := do(h, "GET", "/api/machines", "", map[string]string{"Authorization": ""}); rec.Code != http.StatusOK {
+		t.Errorf("the demo runs without a token: %d", rec.Code)
 	}
 }

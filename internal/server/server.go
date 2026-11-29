@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -19,7 +20,7 @@ type Server struct {
 	log    *slog.Logger
 }
 
-func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []string) http.Handler {
+func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []string, token string) http.Handler {
 	s := &Server{engine: engine, assets: assets, log: log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/engine", s.info)
@@ -43,7 +44,7 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 		writeError(w, http.StatusNotFound, "unknown endpoint", "")
 	})
 	mux.Handle("/", s.spa())
-	return hostCheck(allowedHosts, secureHeaders(sameOrigin(mux)))
+	return hostCheck(allowedHosts, secureHeaders(sameOrigin(requireToken(token, mux))))
 }
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
@@ -331,6 +332,20 @@ func secureHeaders(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func requireToken(token string, next http.Handler) http.Handler {
+	if token == "" {
+		return next
+	}
+	want := []byte("Bearer " + token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			writeError(w, http.StatusUnauthorized, "Open Lodger with the link it printed when it started.", "")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

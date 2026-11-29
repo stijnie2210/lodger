@@ -1,4 +1,5 @@
 import type { EngineInfo, Machine, Offer, Spec } from './types'
+import { auth, currentToken } from './token'
 
 export class ApiError extends Error {
   constructor(
@@ -13,9 +14,13 @@ export class ApiError extends Error {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
+    const headers: Record<string, string> = {}
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const token = currentToken()
+    if (token) headers.Authorization = `Bearer ${token}`
     res = await fetch(path, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -23,6 +28,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (res.status === 202 || res.status === 204) {
     return undefined as T
+  }
+  if (res.status === 401) {
+    auth.locked = true
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {

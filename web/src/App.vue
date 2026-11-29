@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import TopBar from './components/TopBar.vue'
+import LockedPage from './components/LockedPage.vue'
 import { loadEngine, refreshOffer } from './state'
+import { auth } from './token'
 
 onMounted(() => {
   loadEngine()
@@ -11,9 +13,10 @@ onMounted(() => {
 
 <template>
   <a class="skip" href="#main">Skip to content</a>
-  <TopBar />
+  <TopBar :locked="auth.locked" />
   <main id="main" tabindex="-1">
-    <RouterView />
+    <LockedPage v-if="auth.locked" />
+    <RouterView v-else />
   </main>
 </template>
 

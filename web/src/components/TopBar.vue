@@ -5,6 +5,8 @@ import { shared } from '../state'
 import { limitText, memory } from '../format'
 import type { Limit } from '../types'
 
+defineProps<{ locked?: boolean }>()
+
 const meters = computed(() => {
   const q = shared.offer?.quota
   if (!q) return []
@@ -39,7 +41,8 @@ function fill(l: Limit): number {
           </dd>
         </div>
       </dl>
-      <p v-if="shared.info?.readOnly" class="read-only">Read-only</p>
+      <template v-if="locked" />
+      <p v-else-if="shared.info?.readOnly" class="read-only">Read-only</p>
       <RouterLink v-else to="/new" class="button new" aria-label="New machine">
         <Plus :size="20" aria-hidden="true" /><span class="long">New machine</span><span class="short" aria-hidden="true">New</span>
       </RouterLink>

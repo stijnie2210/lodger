@@ -50,6 +50,8 @@ nano ~/.one/one_auth
 ./lodger -endpoint https://cloud.example.net/RPC2
 ```
 
+Lodger prints a link like `http://127.0.0.1:7878/#token=…`; open it once and your browser stays let in (see [Security](#security)).
+
 `-endpoint` is your provider's XML-RPC address; it's required, and Lodger ignores `ONE_XMLRPC` on purpose, so a variable you exported for the CLI never points it at a cloud you didn't name. `-auth` reads the login from another file (default `$ONE_AUTH`, else `~/.one/one_auth`). Lodger logs the OpenNebula version it connected to. It has been tested with OpenNebula 6.10.
 
 How it works, the OpenNebula quirks it handles and what has been tested: [docs/opennebula.md](docs/opennebula.md).
@@ -76,6 +78,7 @@ How it works, what your provider has to allow (snapshots for restore points, nes
 | `-read-only` | off | Only look: Lodger refuses every change and the UI hides those actions. Use it the first time you point Lodger at a cloud that matters |
 | `-demo` | off | Use the demo engine instead of a cloud |
 | `-version` | | Print the version and exit |
+| `-token-file` | `lodger/token` in your user config folder | Where the token that lets your browser in is kept; created on first start |
 | `-engine` | `opennebula` | `opennebula` or `incus` |
 | `-endpoint` | none, required | The cloud's API address |
 | `-auth` | `~/.one/one_auth` | OpenNebula: file with `user:password` |
@@ -85,7 +88,9 @@ Lodger offers the public keys in `~/.ssh/*.pub` and, on OpenNebula, the keys in 
 
 ## Security
 
-Lodger acts with your cloud credentials and has no login of its own: anyone who can reach its port can act as you. Keep it on localhost, which is the default, and don't run it on a computer you share with people you wouldn't give your cloud login, because other users and programs on the same computer can reach localhost too.
+Lodger acts with your cloud credentials, so its API only answers with a token. On first start Lodger makes a random token, keeps it in a file only you can read, and prints a link with it after `#`, a part of the address browsers never send to a server. Opening that link stores the token for that address in your browser and takes it out of the address bar. Other programs and other users on the same computer can reach the port, but not without the token. The demo needs no token, because it has no cloud login to protect. To log every browser out, delete the token file and restart Lodger.
+
+Keep Lodger on localhost, which is the default: over the network the token travels over plain http.
 
 Against web pages you visit while Lodger runs, it only answers requests for its own host name (DNS rebinding), refuses writes that come from another site, can't be put in a frame, and loads no scripts or styles from anywhere but itself.
 

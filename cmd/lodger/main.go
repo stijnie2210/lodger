@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,6 +47,7 @@ func run(log *slog.Logger) error {
 	flag.StringVar(&o.cert, "cert", "", "Incus: client certificate (PEM)")
 	flag.StringVar(&o.key, "key", "", "Incus: client key (PEM)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	tokenFile := flag.String("token-file", "", "file with the token that lets your browser in (default: lodger/token in your user config folder, created if missing)")
 	readOnly := flag.Bool("read-only", false, "only look: refuse to create, stop, start or delete machines and disks")
 	flag.StringVar(&o.serverCert, "server-cert", "", "Incus: the server's certificate (PEM), so Lodger knows it talks to the right server")
 	flag.Parse()
@@ -71,12 +77,20 @@ func run(log *slog.Logger) error {
 		allowed = append(allowed, host)
 	}
 	if ip := net.ParseIP(host); host == "" || ip != nil && !ip.IsLoopback() || ip == nil && host != "localhost" {
-		log.Warn("Lodger is listening beyond this machine; anyone who can reach it can act with your cloud credentials", "addr", *addr)
+		log.Warn("Lodger is listening beyond this machine; anyone who can reach it and has the token can act with your cloud credentials, over plain http", "addr", *addr)
+	}
+
+	token := ""
+	if !o.demo {
+		token, err = loadToken(*tokenFile)
+		if err != nil {
+			return err
+		}
 	}
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           server.New(engine, web.Assets(), log, allowed),
+		Handler:           server.New(engine, web.Assets(), log, allowed, token),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      2 * time.Minute,
@@ -87,7 +101,12 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	log.Info("Lodger is running", "version", version, "engine", engine.Info(ctx).Name, "url", "http://"+ln.Addr().String())
+	link := "http://" + ln.Addr().String() + "/"
+	if token != "" {
+		link += "#token=" + token
+	}
+	log.Info("Lodger is running", "version", version, "engine", engine.Info(ctx).Name)
+	fmt.Fprintf(os.Stderr, "\n  Open %s\n\n", link)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -102,6 +121,40 @@ func run(log *slog.Logger) error {
 		return srv.Shutdown(shutdown)
 	}
 	return nil
+}
+
+func loadToken(path string) (string, error) {
+	if path == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return "", fmt.Errorf("finding a place for the token: %w (use -token-file)", err)
+		}
+		path = filepath.Join(dir, "lodger", "token")
+	}
+	if b, err := os.ReadFile(path); err == nil {
+		t := strings.TrimSpace(string(b))
+		if len(t) < 32 {
+			return "", fmt.Errorf("%s holds a token shorter than 32 characters; delete it and Lodger makes a new one", path)
+		}
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
+			return "", fmt.Errorf("%s can be read by other users on this computer; run chmod 600 on it", path)
+		}
+		return t, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("reading the token: %w", err)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	t := base64.RawURLEncoding.EncodeToString(raw)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("saving the token: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(t+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("saving the token: %w", err)
+	}
+	return t, nil
 }
 
 type engineOptions struct {
