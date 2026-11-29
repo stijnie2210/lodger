@@ -364,8 +364,20 @@ func TestDisksOf(t *testing.T) {
 	inst.Config[diskKeyPrefix+"data-1"] = "2048"
 	inst.Config[diskKeyPrefix+"data-2"] = "4096"
 	ds := disksOf(inst.Instance)
-	if len(ds) != 3 {
-		t.Fatalf("root and two data disks, not someone else's volume: %+v", ds)
+	if len(ds) != 4 {
+		t.Fatalf("root, two data disks and someone else's volume: %+v", ds)
+	}
+	if ds[3].ID != "shared" || !ds[3].Kept || ds[3].Removable {
+		t.Errorf("a volume Lodger didn't make is shown as kept and can't be removed here: %+v", ds[3])
+	}
+	vols := lodgerVolumes(inst.Instance)
+	if len(vols) != 2 {
+		t.Errorf("only Lodger's own volumes are deleted with the machine: %+v", vols)
+	}
+	for _, v := range vols {
+		if v.pool != "default" || !strings.HasPrefix(v.name, "web-2-data-") {
+			t.Errorf("volume %+v", v)
+		}
 	}
 	if !ds[0].Root || ds[0].SizeMB != 15360 || ds[0].Removable {
 		t.Errorf("root: %+v", ds[0])

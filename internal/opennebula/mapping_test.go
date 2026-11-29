@@ -428,6 +428,22 @@ func TestMachineDiskSize(t *testing.T) {
 	}
 }
 
+func TestPersistentDiskIsKept(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/vm.xml")
+	withImage := strings.Replace(string(raw), "<SIZE><![CDATA[10240]]></SIZE></DISK>", "<SIZE><![CDATA[10240]]></SIZE></DISK><DISK><DISK_ID><![CDATA[1]]></DISK_ID><IMAGE><![CDATA[app-data]]></IMAGE><PERSISTENT><![CDATA[YES]]></PERSISTENT><SIZE><![CDATA[81920]]></SIZE></DISK>", 1)
+	var v vm.VM
+	if err := xml.Unmarshal([]byte(withImage), &v); err != nil {
+		t.Fatal(err)
+	}
+	m := machine(&v, nil, "tenant", time.Now(), time.Time{})
+	if len(m.Disks) != 2 || m.Disks[0].Kept || !m.Disks[1].Kept || m.Disks[1].Name != "app-data" {
+		t.Errorf("a persistent image is kept, the root clone is not: %+v", m.Disks)
+	}
+	if k := cloud.KeptDisks(m); len(k) != 1 || k[0] != "app-data" {
+		t.Errorf("%v", k)
+	}
+}
+
 func TestDisksAndHotplug(t *testing.T) {
 	raw, _ := os.ReadFile("testdata/vm.xml")
 	withData := strings.Replace(string(raw), "<SIZE><![CDATA[10240]]></SIZE></DISK>", "<SIZE><![CDATA[10240]]></SIZE><TARGET><![CDATA[vda]]></TARGET></DISK><DISK><DISK_ID><![CDATA[2]]></DISK_ID><SIZE><![CDATA[20480]]></SIZE><TARGET><![CDATA[vdb]]></TARGET><TYPE><![CDATA[fs]]></TYPE></DISK>", 1)

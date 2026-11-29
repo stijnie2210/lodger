@@ -338,6 +338,10 @@ func disks(t *vm.Template) []cloud.Disk {
 		if target != "" {
 			disk.Device = "/dev/" + target
 		}
+		if persistent, _ := d.Get("PERSISTENT"); strings.EqualFold(persistent, "YES") {
+			disk.Kept = true
+			disk.Note = "A persistent image, so it's kept when the machine is deleted."
+		}
 		if strings.EqualFold(kind, "fs") && !disk.Root {
 			disk.Removable = true
 			disk.Name = "Data disk " + id

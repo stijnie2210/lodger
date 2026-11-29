@@ -474,18 +474,62 @@ func (e *Engine) resumedAt(id int) time.Time {
 	return e.resumed[id]
 }
 
+const deleteWatch = 15 * time.Minute
+
 func (e *Engine) Delete(ctx context.Context, id string) error {
-	n, err := parseID(id)
+	m, err := e.Machine(ctx, id)
 	if err != nil {
 		return err
 	}
+	n, _ := parseID(id)
 	if err := e.ctrl.VM(n).TerminateContext(ctx); err != nil {
 		if isNotFound(err) {
 			return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
 		}
 		return fmt.Errorf("deleting machine %s: %w", id, err)
 	}
+	e.setJob(n, "", "")
+	if m.Status == cloud.StatusRunning {
+		go e.watchDelete(n, m.Name, cloud.KeptDisks(m))
+	}
 	return nil
+}
+
+func (e *Engine) watchDelete(n int, name string, kept []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), deleteWatch)
+	defer cancel()
+	ctl := e.ctrl.VM(n)
+	forced := false
+	for ctx.Err() == nil {
+		time.Sleep(5 * time.Second)
+		v, err := ctl.InfoContext(ctx, false)
+		if err != nil {
+			if isNotFound(err) {
+				e.setJob(n, "", "")
+				return
+			}
+			continue
+		}
+		state, lcm, _ := v.StateString()
+		if state == "DONE" {
+			e.setJob(n, "", "")
+			return
+		}
+		if forced || state != "ACTIVE" || lcm != "RUNNING" {
+			continue
+		}
+		if len(kept) > 0 {
+			e.setJob(n, "", cloud.NotDeleted(name, kept).Message)
+			return
+		}
+		slog.Warn("machine didn't shut down, forcing it off to delete it", "id", n)
+		e.setJob(n, cloud.ForcingOff, "")
+		if err := ctl.TerminateHardContext(ctx); err != nil {
+			e.setJob(n, "", "Deleting failed: the machine didn't shut down and forcing it off failed too. "+err.Error())
+			return
+		}
+		forced = true
+	}
 }
 
 func isNotFound(err error) bool {

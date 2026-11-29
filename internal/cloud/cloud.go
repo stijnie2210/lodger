@@ -140,6 +140,7 @@ type Disk struct {
 	SizeMB    int    `json:"sizeMB"`
 	Root      bool   `json:"root"`
 	Removable bool   `json:"removable"`
+	Kept      bool   `json:"kept,omitempty"`
 	Device    string `json:"device,omitempty"`
 	Note      string `json:"note,omitempty"`
 }

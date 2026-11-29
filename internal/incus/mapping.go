@@ -510,6 +510,22 @@ func sameDevices(a, b map[string]map[string]string) bool {
 
 const diskKeyPrefix = "user.lodger.disk."
 
+type volumeRef struct{ pool, name string }
+
+func lodgerVolumes(inst api.Instance) []volumeRef {
+	var out []volumeRef
+	for name, d := range inst.Devices {
+		if isDataDisk(name, d) && d["pool"] != "" {
+			out = append(out, volumeRef{pool: d["pool"], name: d["source"]})
+		}
+	}
+	return out
+}
+
+func isKeptDisk(name string, d map[string]string) bool {
+	return d["type"] == "disk" && d["source"] != "" && d["path"] != "/" && !isDataDisk(name, d)
+}
+
 func isDataDisk(name string, d map[string]string) bool {
 	return strings.HasPrefix(name, "data-") && d["type"] == "disk" && d["source"] != "" && d["path"] != "/"
 }
@@ -542,6 +558,16 @@ func disksOf(inst api.Instance) []cloud.Disk {
 			}
 		}
 		out = append(out, disk)
+	}
+	var kept []string
+	for name, d := range inst.Devices {
+		if isKeptDisk(name, d) {
+			kept = append(kept, name)
+		}
+	}
+	sort.Strings(kept)
+	for _, name := range kept {
+		out = append(out, cloud.Disk{ID: name, Name: name, Kept: true, Device: inst.Devices[name]["path"], Note: "Not made by Lodger, so it's kept when the machine is deleted."})
 	}
 	return out
 }

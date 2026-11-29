@@ -150,6 +150,7 @@ export interface Disk {
   sizeMB: number
   root: boolean
   removable: boolean
+  kept?: boolean
   device?: string
   note?: string
 }

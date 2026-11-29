@@ -368,14 +368,26 @@ func (e *Engine) Delete(ctx context.Context, id string) error {
 	e.mu.Unlock()
 
 	running := inst.Status == "Running" || inst.Status == "Frozen"
+	var kept []string
+	for _, d := range disksOf(*inst) {
+		if d.Kept {
+			kept = append(kept, d.Name)
+		}
+	}
+	volumes := lodgerVolumes(*inst)
 	go func() {
-		err := e.remove(id, running)
+		err := e.remove(id, running, kept, volumes, p)
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if err != nil {
 			e.log.Error("deleting machine failed", "name", id, "err", err)
-			p.deleting = false
-			p.actionErr = "Deleting failed: " + err.Error()
+			p.deleting, p.task = false, ""
+			var serr cloud.StateError
+			if errors.As(err, &serr) {
+				p.actionErr = serr.Message
+			} else {
+				p.actionErr = "Deleting failed: " + err.Error()
+			}
 			return
 		}
 		delete(e.pending, id)
@@ -438,21 +450,41 @@ func (e *Engine) power(ctx context.Context, id string, allowed func(cloud.Status
 	return nil
 }
 
-func (e *Engine) remove(id string, running bool) error {
-	if running {
-		op, err := e.client.UpdateInstanceState(id, api.InstanceStatePut{Action: "stop", Timeout: 60}, "")
-		if err != nil {
-			return fmt.Errorf("stopping: %w", err)
+func (e *Engine) remove(id string, running bool, kept []string, volumes []volumeRef, p *pendingState) error {
+	stop := func(force bool) error {
+		op, err := e.client.UpdateInstanceState(id, api.InstanceStatePut{Action: "stop", Timeout: 60, Force: force}, "")
+		if err == nil {
+			err = op.Wait()
 		}
-		if err := op.Wait(); err != nil {
-			return fmt.Errorf("stopping: %w", err)
+		return err
+	}
+	if running {
+		if err := stop(false); err != nil {
+			if len(kept) > 0 {
+				return cloud.NotDeleted(id, kept)
+			}
+			e.log.Warn("machine didn't shut down, forcing it off to delete it", "name", id, "err", err)
+			e.mu.Lock()
+			p.task = cloud.ForcingOff
+			e.mu.Unlock()
+			if err := stop(true); err != nil {
+				return fmt.Errorf("forcing it off: %w", err)
+			}
 		}
 	}
 	op, err := e.client.DeleteInstance(id)
+	if err == nil {
+		err = op.Wait()
+	}
 	if err != nil {
 		return err
 	}
-	return op.Wait()
+	for _, v := range volumes {
+		if err := e.client.DeleteStoragePoolVolume(v.pool, "custom", v.name); err != nil {
+			e.log.Warn("couldn't delete the volume of an extra disk", "machine", id, "volume", v.name, "err", err)
+		}
+	}
+	return nil
 }
 
 func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {

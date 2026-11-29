@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,5 +51,20 @@ func TestRestorePointRules(t *testing.T) {
 	}
 	if _, err := FindRestorePoint(Machine{RestorePoints: []RestorePoint{{ID: "3"}}}, "4"); !errors.Is(err, ErrRestorePointNotFound) {
 		t.Errorf("unknown id: %v", err)
+	}
+}
+
+func TestNotDeleted(t *testing.T) {
+	one := NotDeleted("web-1", []string{"data"}).Message
+	if !strings.Contains(one, "Its disk data is kept") || !strings.HasPrefix(one, "web-1 didn't shut down") {
+		t.Errorf("%q", one)
+	}
+	two := NotDeleted("web-1", []string{"a", "b"}).Message
+	if !strings.Contains(two, "Its disks a, b are kept") {
+		t.Errorf("%q", two)
+	}
+	m := Machine{Disks: []Disk{{Name: "Root disk", Root: true}, {Name: "data", Kept: true}}}
+	if k := KeptDisks(m); len(k) != 1 || k[0] != "data" {
+		t.Errorf("%v", k)
 	}
 }

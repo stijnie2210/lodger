@@ -111,22 +111,31 @@ watch(
 
 const access = computed(() => machine.value?.access)
 
-const diskSummary = computed(() => {
-  const disks = machine.value?.disks ?? []
-  if (disks.length <= 1) return 'its disk'
-  const total = disks.reduce((sum, d) => sum + (d.sizeMB || 0), 0)
-  return total ? `its ${disks.length} disks (${memory(total)})` : `its ${disks.length} disks`
+const losses = computed(() => {
+  const gone = (machine.value?.disks ?? []).filter((d) => !d.kept)
+  const parts: string[] = []
+  if (gone.length === 1) parts.push('its disk')
+  if (gone.length > 1) {
+    const total = gone.reduce((sum, d) => sum + (d.sizeMB || 0), 0)
+    parts.push(total ? `its ${gone.length} disks (${memory(total)})` : `its ${gone.length} disks`)
+  }
+  const n = machine.value?.restorePoints?.length ?? 0
+  if (n) parts.push(n === 1 ? 'its restore point' : `its ${n} restore points`)
+  return parts
 })
 
-const lossSummary = computed(() => {
-  const n = machine.value?.restorePoints?.length ?? 0
-  if (!n) return diskSummary.value
-  return `${diskSummary.value} and ${n === 1 ? 'its restore point' : `its ${n} restore points`}`
-})
+const lossSummary = computed(() => losses.value.join(' and '))
 
 const lossIsPlural = computed(
-  () => (machine.value?.disks?.length ?? 0) > 1 || (machine.value?.restorePoints?.length ?? 0) > 0,
+  () => losses.value.length > 1 || (machine.value?.disks ?? []).filter((d) => !d.kept).length > 1,
 )
+
+const keptText = computed(() => {
+  const kept = (machine.value?.disks ?? []).filter((d) => d.kept).map((d) => d.name)
+  if (!kept.length) return ''
+  if (kept.length === 1) return ` ${kept[0]} is kept.`
+  return ` ${kept.slice(0, -1).join(', ')} and ${kept[kept.length - 1]} are kept.`
+})
 
 async function copy() {
   const cmd = access.value?.command
@@ -312,7 +321,9 @@ async function remove() {
 
       <section v-if="!shared.info?.readOnly" class="delete-zone" aria-labelledby="danger-title">
         <h2 id="danger-title" class="section-title">Delete this machine</h2>
-        <p class="muted">Deleting removes the machine{{ machine.restorePoints?.length ? ',' : ' and' }} {{ lossSummary }}. It can't be undone.</p>
+        <p class="muted">
+          Deleting removes the machine<template v-if="losses.length">{{ losses.length > 1 ? ',' : ' and' }} {{ lossSummary }}</template>.{{ keptText }} It can't be undone.
+        </p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
         <div v-if="machine.status === 'deleting'" class="muted" role="status">Deleting. You'll go back to your machines once it's gone.</div>
         <div v-else-if="!confirming">
@@ -324,7 +335,7 @@ async function remove() {
           <p id="confirm-text">
             <strong>Delete {{ machine.name }}?</strong>
             <template v-if="!machine.mine"> It belongs to {{ machine.owner || 'someone else' }}, not to you.</template>
-            {{ lossSummary.charAt(0).toUpperCase() + lossSummary.slice(1) }} {{ lossIsPlural ? 'go' : 'goes' }} with it.
+            <template v-if="lossSummary">{{ lossSummary.charAt(0).toUpperCase() + lossSummary.slice(1) }} {{ lossIsPlural ? 'go' : 'goes' }} with it.</template>{{ keptText }}
           </p>
           <div class="confirm-actions">
             <button id="confirm-delete" class="button danger solid" type="button" :disabled="deleting" @click="remove">
