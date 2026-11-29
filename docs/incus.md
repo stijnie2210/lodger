@@ -20,7 +20,7 @@ How Lodger works with Incus, what your provider has to allow, and what has been 
 
 What a tenant's project needs for Lodger to work fully:
 
-- **A client certificate trusted for the project** (`incus config trust add-certificate --restricted --projects <project>`), and the server certificate handed to the tenant.
+- **A client certificate trusted for the project** (`incus config trust add-certificate <client.crt> --restricted --projects <project>`), and the server certificate handed to the tenant.
 - **Limits**, if you set them on the project: Lodger sets `limits.cpu` and `limits.memory` on every machine, which a project with limits requires.
 - **Restore points** need `restricted.snapshots=allow` in a restricted project; without it Lodger says restore points aren't allowed. Saving as an image and importing from an image server work without it.
 - **Nesting for some containers.** On an Ubuntu 24.04 or later host, unprivileged containers with a recent systemd (Debian 13, for instance) can hang on `systemd-networkd` because of AppArmor's restriction on unprivileged user namespaces; they never get an IPv4 address. Setting `security.nesting=true` (in a restricted project together with `restricted.containers.nesting=allow`) fixes that. Lodger shows such a machine as booting, not running.
