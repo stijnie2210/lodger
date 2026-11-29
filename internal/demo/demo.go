@@ -20,6 +20,10 @@ type entry struct {
 	failAt    int
 	disks     []cloud.Disk
 	nextDisk  int
+	points    []cloud.RestorePoint
+	nextPoint int
+	busyUntil time.Time
+	busyWith  string
 }
 
 const demoUser = "you"
@@ -68,7 +72,9 @@ func New(home string, now func() time.Time) *Engine {
 	db := e.seed(cloud.Spec{Name: "db-1", ImageID: "3", SizeID: "l", NetworkID: "12"}, 9*24*time.Hour, -1)
 	db.machine.Owner = "alex"
 	db.machine.Problem = "The machine didn't report that it finished booting, so SSH may not work yet."
-	e.seed(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"}, 48*time.Hour, -1)
+	web := e.seed(cloud.Spec{Name: "web-1", ImageID: "1", SizeID: "m", NetworkID: "14"}, 48*time.Hour, -1)
+	web.points = []cloud.RestorePoint{{ID: "0", Name: "before-upgrade", Created: e.now().Add(-26 * time.Hour)}}
+	web.nextPoint = 1
 	e.seed(cloud.Spec{Name: "ci-runner", ImageID: "1", SizeID: "s", NetworkID: "14"}, 3*time.Hour, cloud.StageBooting).machine.Problem = "The host couldn't start this machine: it ran out of memory while booting."
 	return e
 }
@@ -172,6 +178,11 @@ func (e *Engine) view(en *entry) cloud.Machine {
 		m.Status = cloud.StatusStarting
 	}
 	m.Disks = append([]cloud.Disk{{ID: "0", Name: "Root disk", SizeMB: m.DiskMB, Root: true, Device: "/dev/vda"}}, en.disks...)
+	m.RestorePoints = append([]cloud.RestorePoint{}, en.points...)
+	m.RestorePointMB = m.DiskMB
+	if e.now().Before(en.busyUntil) {
+		m.Busy = en.busyWith
+	}
 	m.Access = cloud.AccessFor(m)
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	return m
@@ -199,6 +210,7 @@ func (e *Engine) quota() cloud.Quota {
 		for _, d := range en.disks {
 			q.DiskMB.Used += float64(d.SizeMB)
 		}
+		q.DiskMB.Used += float64(len(en.points) * en.machine.DiskMB)
 	}
 	return q
 }
@@ -326,6 +338,67 @@ func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 		}
 	}
 	return fmt.Errorf("%w: %s", cloud.ErrDiskNotFound, diskID)
+}
+
+func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	m := e.view(en)
+	if err := cloud.CanSaveRestorePoint(m, e.quota()); err != nil {
+		return err
+	}
+	name, err := cloud.RestorePointName(name, m, e.now())
+	if err != nil {
+		return err
+	}
+	en.points = append(en.points, cloud.RestorePoint{ID: strconv.Itoa(en.nextPoint), Name: name, Created: e.now()})
+	en.nextPoint++
+	en.busyUntil, en.busyWith = e.now().Add(2*time.Second), "Saving a restore point"
+	return nil
+}
+
+func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	m := e.view(en)
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanRestore(m); err != nil {
+		return err
+	}
+	en.busyUntil, en.busyWith = e.now().Add(3*time.Second), "Restoring"
+	return nil
+}
+
+func (e *Engine) DeleteRestorePoint(ctx context.Context, id, restorePointID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	m := e.view(en)
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanDeleteRestorePoint(m); err != nil {
+		return err
+	}
+	for i, rp := range en.points {
+		if rp.ID == restorePointID {
+			en.points = append(en.points[:i], en.points[i+1:]...)
+		}
+	}
+	return nil
 }
 
 func (e *Engine) Delete(ctx context.Context, id string) error {

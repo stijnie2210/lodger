@@ -46,6 +46,19 @@ func (r *recorder) RemoveDisk(context.Context, string, string) error {
 	return nil
 }
 
+func (r *recorder) SaveRestorePoint(context.Context, string, string) error {
+	r.calls = append(r.calls, "save")
+	return nil
+}
+func (r *recorder) Restore(context.Context, string, string) error {
+	r.calls = append(r.calls, "restore")
+	return nil
+}
+func (r *recorder) DeleteRestorePoint(context.Context, string, string) error {
+	r.calls = append(r.calls, "deleterp")
+	return nil
+}
+
 func TestReadOnlyBlocksEveryWrite(t *testing.T) {
 	ctx := context.Background()
 	rec := &recorder{}
@@ -62,6 +75,9 @@ func TestReadOnlyBlocksEveryWrite(t *testing.T) {
 		e.Start(ctx, "1"),
 		e.AddDisk(ctx, "1", 10),
 		e.RemoveDisk(ctx, "1", "2"),
+		e.SaveRestorePoint(ctx, "1", "x"),
+		e.Restore(ctx, "1", "2"),
+		e.DeleteRestorePoint(ctx, "1", "2"),
 	}
 	for i, err := range errs {
 		var serr StateError

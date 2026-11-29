@@ -496,3 +496,39 @@ func TestDiskQuotaIncludesDatastoreQuota(t *testing.T) {
 		t.Errorf("-1 on a datastore takes that datastore's default: %+v", q.DiskMB)
 	}
 }
+
+func TestRestorePointsAndSnapshotStates(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/vm.xml")
+	snaps := `<SNAPSHOTS><ALLOW_ORPHANS><![CDATA[NO]]></ALLOW_ORPHANS><CURRENT_BASE><![CDATA[-1]]></CURRENT_BASE><DISK_ID><![CDATA[0]]></DISK_ID><NEXT_SNAPSHOT><![CDATA[2]]></NEXT_SNAPSHOT><SNAPSHOT><DATE><![CDATA[1764100000]]></DATE><ID><![CDATA[1]]></ID><NAME><![CDATA[before-upgrade]]></NAME><PARENT><![CDATA[-1]]></PARENT><SIZE><![CDATA[10240]]></SIZE></SNAPSHOT></SNAPSHOTS><SNAPSHOTS><DISK_ID><![CDATA[7]]></DISK_ID><SNAPSHOT><DATE><![CDATA[1764100000]]></DATE><ID><![CDATA[0]]></ID><NAME><![CDATA[other-disk]]></NAME></SNAPSHOT></SNAPSHOTS>`
+	withSnaps := strings.Replace(string(raw), "</VM>", snaps+"</VM>", 1)
+	var v vm.VM
+	if err := xml.Unmarshal([]byte(withSnaps), &v); err != nil {
+		t.Fatal(err)
+	}
+	m := machine(&v, nil, "tenant", time.Now(), time.Time{})
+	if len(m.RestorePoints) != 1 || m.RestorePoints[0].ID != "1" || m.RestorePoints[0].Name != "before-upgrade" || m.RestorePoints[0].Created.Unix() != 1764100000 {
+		t.Errorf("only the root disk's snapshots are restore points: %+v", m.RestorePoints)
+	}
+	if m.RestorePointMB != m.Disks[0].SizeMB {
+		t.Errorf("a restore point costs the root disk size: %d vs %d", m.RestorePointMB, m.Disks[0].SizeMB)
+	}
+
+	cases := map[string]struct {
+		status cloud.Status
+		busy   string
+	}{
+		"DISK_SNAPSHOT":                 {cloud.StatusRunning, "Saving a restore point"},
+		"DISK_SNAPSHOT_DELETE":          {cloud.StatusRunning, "Deleting a restore point"},
+		"DISK_SNAPSHOT_POWEROFF":        {cloud.StatusStopped, "Saving a restore point"},
+		"DISK_SNAPSHOT_REVERT_POWEROFF": {cloud.StatusStopped, "Restoring"},
+		"DISK_SNAPSHOT_DELETE_POWEROFF": {cloud.StatusStopped, "Deleting a restore point"},
+	}
+	for lcm, want := range cases {
+		if got := status("ACTIVE", lcm); got != want.status {
+			t.Errorf("status(%s) = %s, want %s", lcm, got, want.status)
+		}
+		if got := busy(lcm); got != want.busy {
+			t.Errorf("busy(%s) = %q, want %q", lcm, got, want.busy)
+		}
+	}
+}

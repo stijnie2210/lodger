@@ -531,6 +531,115 @@ func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 	return nil
 }
 
+const diskOnlyRestore = "instance_snapshot_disk_only_restore"
+
+func (e *Engine) during(id, task string, run func() error) error {
+	e.mu.Lock()
+	p, had := e.pending[id]
+	if !had {
+		p = &pendingState{since: time.Now()}
+		e.pending[id] = p
+	}
+	p.task = task
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		p.task = ""
+		if !had && !p.busy() && !p.disking && p.actionErr == "" && p.createErr == "" {
+			delete(e.pending, id)
+		}
+		e.mu.Unlock()
+	}()
+	return run()
+}
+
+func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanSaveRestorePoint(m, cloud.Quota{DiskMB: cloud.Limit{Unlimited: true}}); err != nil {
+		return err
+	}
+	name, err = cloud.RestorePointName(name, m, time.Now())
+	if err != nil {
+		return err
+	}
+	return e.during(id, "Saving a restore point", func() error {
+		op, err := e.client.CreateInstanceSnapshot(id, api.InstanceSnapshotsPost{Name: name})
+		if err == nil {
+			err = op.Wait()
+		}
+		if err != nil {
+			return fmt.Errorf("saving a restore point of %s: %w", id, err)
+		}
+		return nil
+	})
+}
+
+func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanRestore(m); err != nil {
+		return err
+	}
+	inst, etag, err := e.client.GetInstance(id)
+	if err != nil {
+		return err
+	}
+	put := inst.Writable()
+	put.Restore = restorePointID
+	if e.client.HasExtension(diskOnlyRestore) {
+		put.DiskOnly = true
+	} else {
+		snap, _, err := e.client.GetInstanceSnapshot(id, restorePointID)
+		if err != nil {
+			return fmt.Errorf("reading restore point %s: %w", restorePointID, err)
+		}
+		if !sameDevices(snap.Devices, inst.Devices) {
+			return cloud.StateError{Message: "Disks were added or removed since this restore point. This Incus server can only restore the whole machine, which would undo that, so Lodger won't restore it."}
+		}
+	}
+	return e.during(id, "Restoring", func() error {
+		op, err := e.client.UpdateInstance(id, put, etag)
+		if err == nil {
+			err = op.Wait()
+		}
+		if err != nil {
+			return fmt.Errorf("restoring %s: %w", id, err)
+		}
+		return nil
+	})
+}
+
+func (e *Engine) DeleteRestorePoint(ctx context.Context, id, restorePointID string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanDeleteRestorePoint(m); err != nil {
+		return err
+	}
+	return e.during(id, "Deleting a restore point", func() error {
+		op, err := e.client.DeleteInstanceSnapshot(id, restorePointID)
+		if err == nil {
+			err = op.Wait()
+		}
+		if err != nil {
+			return fmt.Errorf("deleting restore point %s of %s: %w", restorePointID, id, err)
+		}
+		return nil
+	})
+}
+
 func (e *Engine) updateInstance(id string, put api.InstancePut, etag string) error {
 	e.mu.Lock()
 	p, had := e.pending[id]

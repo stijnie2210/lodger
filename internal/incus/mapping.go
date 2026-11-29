@@ -3,6 +3,7 @@ package incus
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -283,6 +284,7 @@ type pendingState struct {
 	stopping  bool
 	starting  bool
 	disking   bool
+	task      string
 	createErr string
 	actionErr string
 }
@@ -436,10 +438,31 @@ func machine(inst api.InstanceFull, project string, p *pendingState, initState s
 	if p != nil && p.disking {
 		m.Busy = "Changing a disk"
 	}
+	if p != nil && p.task != "" {
+		m.Busy = p.task
+	}
 	m.Disks = disksOf(inst.Instance)
+	m.RestorePoints = restorePointsOf(inst.Snapshots)
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	m.Access = cloud.AccessFor(m)
 	return m
+}
+
+func restorePointsOf(snaps []api.InstanceSnapshot) []cloud.RestorePoint {
+	out := []cloud.RestorePoint{}
+	for _, s := range snaps {
+		name := s.Name
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			name = name[i+1:]
+		}
+		out = append(out, cloud.RestorePoint{ID: name, Name: name, Created: s.CreatedAt.UTC()})
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Created.Before(out[b].Created) })
+	return out
+}
+
+func sameDevices(a, b map[string]map[string]string) bool {
+	return maps.EqualFunc(a, b, func(x, y map[string]string) bool { return maps.Equal(x, y) })
 }
 
 const diskKeyPrefix = "user.lodger.disk."

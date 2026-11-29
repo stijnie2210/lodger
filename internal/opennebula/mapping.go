@@ -300,6 +300,10 @@ func machineWith(v *vm.VM, imageNames map[string]string, user string, now, resum
 	if gaveUp {
 		m.Problem = "The machine didn't report that it finished booting, so SSH may not work yet."
 	}
+	if len(m.Disks) > 0 {
+		m.RestorePoints = restorePoints(v, m.Disks[0].ID)
+		m.RestorePointMB = m.Disks[0].SizeMB
+	}
 	m.Access = cloud.AccessFor(m)
 	if m.Status == cloud.StatusRunning && !waitsForReady(v, down) && m.Access.Ready && now.Sub(runningSince(v, resumed)) < firstBootWindow {
 		m.Access.Hint = firstBootCaution + " " + m.Access.Hint
@@ -348,10 +352,34 @@ func disks(t *vm.Template) []cloud.Disk {
 }
 
 func busy(lcm string) string {
-	if strings.HasPrefix(lcm, "HOTPLUG") {
+	switch {
+	case strings.HasPrefix(lcm, "HOTPLUG"):
 		return "Changing a disk"
+	case strings.HasPrefix(lcm, "DISK_SNAPSHOT_REVERT"):
+		return "Restoring"
+	case strings.HasPrefix(lcm, "DISK_SNAPSHOT_DELETE"):
+		return "Deleting a restore point"
+	case strings.HasPrefix(lcm, "DISK_SNAPSHOT"):
+		return "Saving a restore point"
 	}
 	return ""
+}
+
+func restorePoints(v *vm.VM, rootDiskID string) []cloud.RestorePoint {
+	out := []cloud.RestorePoint{}
+	for _, ds := range v.Snapshots {
+		if strconv.Itoa(ds.DiskID) != rootDiskID {
+			continue
+		}
+		for _, snap := range ds.Snapshots {
+			out = append(out, cloud.RestorePoint{
+				ID:      strconv.Itoa(snap.ID),
+				Name:    snap.Name,
+				Created: time.Unix(int64(snap.Date), 0).UTC(),
+			})
+		}
+	}
+	return out
 }
 
 func volatileDisk(sizeGB int) string {
@@ -426,9 +454,9 @@ func status(state, lcm string) cloud.Status {
 		return cloud.StatusUnknown
 	}
 	switch {
-	case strings.HasPrefix(lcm, "HOTPLUG") && strings.HasSuffix(lcm, "_POWEROFF"):
+	case (strings.HasPrefix(lcm, "HOTPLUG") || strings.HasPrefix(lcm, "DISK_SNAPSHOT")) && (strings.HasSuffix(lcm, "_POWEROFF") || strings.HasSuffix(lcm, "_SUSPENDED")):
 		return cloud.StatusStopped
-	case lcm == "RUNNING", strings.HasPrefix(lcm, "HOTPLUG"):
+	case lcm == "RUNNING", strings.HasPrefix(lcm, "HOTPLUG"), strings.HasPrefix(lcm, "DISK_SNAPSHOT"):
 		return cloud.StatusRunning
 	case strings.Contains(lcm, "FAILURE"):
 		return cloud.StatusFailed

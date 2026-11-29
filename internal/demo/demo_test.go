@@ -200,8 +200,8 @@ func TestDisks(t *testing.T) {
 		t.Fatalf("%+v", m.Disks)
 	}
 	offer, _ := e.Offer(ctx)
-	if offer.Quota.DiskMB.Used != 20480 {
-		t.Errorf("disk quota used: %+v", offer.Quota.DiskMB)
+	if want := float64(20480 + m.DiskMB); offer.Quota.DiskMB.Used != want {
+		t.Errorf("disk quota used: %+v, want the new disk plus web-1's restore point (%v)", offer.Quota.DiskMB, want)
 	}
 	var verr cloud.ValidationError
 	if err := e.AddDisk(ctx, id, 190); !errors.As(err, &verr) {
@@ -235,5 +235,54 @@ func TestStoppedHintCountsDisks(t *testing.T) {
 	c.advance(4 * time.Second)
 	if m, _ := e.Machine(ctx, id); !strings.Contains(m.Access.Hint, "its disks are kept") {
 		t.Errorf("%q", m.Access.Hint)
+	}
+}
+
+func TestRestorePoints(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
+	e := New(t.TempDir(), c.now)
+	ms, _ := e.Machines(ctx, false)
+	var id string
+	for _, m := range ms {
+		if m.Name == "web-1" {
+			id = m.ID
+		}
+	}
+	before, _ := e.Offer(ctx)
+	if err := e.SaveRestorePoint(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := e.Machine(ctx, id)
+	if len(m.RestorePoints) != 2 || m.RestorePoints[1].Name != "2026-11-29-1200" || m.Busy == "" {
+		t.Errorf("after saving: %+v busy=%q", m.RestorePoints, m.Busy)
+	}
+	after, _ := e.Offer(ctx)
+	if after.Quota.DiskMB.Used-before.Quota.DiskMB.Used != float64(m.DiskMB) {
+		t.Errorf("a restore point counts the root disk toward the quota: %v -> %v", before.Quota.DiskMB.Used, after.Quota.DiskMB.Used)
+	}
+	c.advance(3 * time.Second)
+
+	var serr cloud.StateError
+	if err := e.Restore(ctx, id, "0"); !errors.As(err, &serr) {
+		t.Errorf("restoring a running machine must be refused: %v", err)
+	}
+	e.Stop(ctx, id)
+	c.advance(4 * time.Second)
+	if err := e.Restore(ctx, id, "9"); !errors.Is(err, cloud.ErrRestorePointNotFound) {
+		t.Errorf("unknown restore point: %v", err)
+	}
+	if err := e.Restore(ctx, id, "0"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := e.Machine(ctx, id); m.Busy != "Restoring" || m.Status != cloud.StatusStopped {
+		t.Errorf("while restoring: %s %q", m.Status, m.Busy)
+	}
+	c.advance(4 * time.Second)
+	if err := e.DeleteRestorePoint(ctx, id, "0"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := e.Machine(ctx, id); len(m.RestorePoints) != 1 || m.RestorePoints[0].ID != "1" {
+		t.Errorf("after deleting: %+v", m.RestorePoints)
 	}
 }

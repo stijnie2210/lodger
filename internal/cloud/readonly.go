@@ -37,3 +37,13 @@ func (readOnly) Start(context.Context, string) error { return StateError{readOnl
 func (readOnly) AddDisk(context.Context, string, int) error { return StateError{readOnlyMessage} }
 
 func (readOnly) RemoveDisk(context.Context, string, string) error { return StateError{readOnlyMessage} }
+
+func (readOnly) SaveRestorePoint(context.Context, string, string) error {
+	return StateError{readOnlyMessage}
+}
+
+func (readOnly) Restore(context.Context, string, string) error { return StateError{readOnlyMessage} }
+
+func (readOnly) DeleteRestorePoint(context.Context, string, string) error {
+	return StateError{readOnlyMessage}
+}

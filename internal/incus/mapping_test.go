@@ -401,3 +401,30 @@ func TestDiskQuotaAndBusy(t *testing.T) {
 		t.Errorf("busy: %s %q", m.Status, m.Busy)
 	}
 }
+
+func TestRestorePointsOf(t *testing.T) {
+	older := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	newer := older.Add(time.Hour)
+	got := restorePointsOf([]api.InstanceSnapshot{
+		{Name: "web-1/after", CreatedAt: newer},
+		{Name: "before", CreatedAt: older},
+	})
+	if len(got) != 2 || got[0].ID != "before" || got[1].ID != "after" || got[1].Name != "after" || !got[0].Created.Equal(older) {
+		t.Errorf("snapshots become restore points, oldest first, without the instance prefix: %+v", got)
+	}
+	if got := restorePointsOf(nil); got == nil || len(got) != 0 {
+		t.Errorf("no snapshots is an empty list, not null: %#v", got)
+	}
+}
+
+func TestSameDevices(t *testing.T) {
+	a := map[string]map[string]string{"root": {"type": "disk", "path": "/"}, "data-1": {"type": "disk", "source": "web-1-data-1"}}
+	b := map[string]map[string]string{"root": {"type": "disk", "path": "/"}, "data-1": {"type": "disk", "source": "web-1-data-1"}}
+	if !sameDevices(a, b) {
+		t.Error("equal devices")
+	}
+	delete(b, "data-1")
+	if sameDevices(a, b) {
+		t.Error("a disk added since the restore point makes them differ")
+	}
+}

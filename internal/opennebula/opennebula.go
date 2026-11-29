@@ -398,6 +398,86 @@ func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
 	return nil
 }
 
+func (e *Engine) rootDisk(m cloud.Machine) (int, error) {
+	if len(m.Disks) == 0 || !m.Disks[0].Root {
+		return 0, cloud.StateError{Message: "This machine has no root disk Lodger can save."}
+	}
+	return strconv.Atoi(m.Disks[0].ID)
+}
+
+func (e *Engine) SaveRestorePoint(ctx context.Context, id, name string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.CanSaveRestorePoint(m, offer.Quota); err != nil {
+		return err
+	}
+	name, err = cloud.RestorePointName(name, m, time.Now())
+	if err != nil {
+		return err
+	}
+	disk, err := e.rootDisk(m)
+	if err != nil {
+		return err
+	}
+	n, _ := parseID(id)
+	if _, err := e.ctrl.VM(n).Disk(disk).SnapshotCreateContext(ctx, name); err != nil {
+		return fmt.Errorf("saving a restore point of machine %s: %w", id, err)
+	}
+	return nil
+}
+
+func (e *Engine) Restore(ctx context.Context, id, restorePointID string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanRestore(m); err != nil {
+		return err
+	}
+	disk, err := e.rootDisk(m)
+	if err != nil {
+		return err
+	}
+	snap, _ := strconv.Atoi(restorePointID)
+	n, _ := parseID(id)
+	if err := e.ctrl.VM(n).Disk(disk).SnapshotRevertContext(ctx, snap); err != nil {
+		return fmt.Errorf("restoring machine %s: %w", id, err)
+	}
+	return nil
+}
+
+func (e *Engine) DeleteRestorePoint(ctx context.Context, id, restorePointID string) error {
+	m, err := e.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := cloud.FindRestorePoint(m, restorePointID); err != nil {
+		return err
+	}
+	if err := cloud.CanDeleteRestorePoint(m); err != nil {
+		return err
+	}
+	disk, err := e.rootDisk(m)
+	if err != nil {
+		return err
+	}
+	snap, _ := strconv.Atoi(restorePointID)
+	n, _ := parseID(id)
+	if err := e.ctrl.VM(n).Disk(disk).SnapshotDeleteContext(ctx, snap); err != nil {
+		return fmt.Errorf("deleting restore point %s of machine %s: %w", restorePointID, id, err)
+	}
+	return nil
+}
+
 func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
 	m, err := e.Machine(ctx, id)
 	if err != nil {

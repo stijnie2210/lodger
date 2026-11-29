@@ -7,8 +7,9 @@ import (
 )
 
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrDiskNotFound = errors.New("disk not found")
+	ErrNotFound             = errors.New("not found")
+	ErrDiskNotFound         = errors.New("disk not found")
+	ErrRestorePointNotFound = errors.New("restore point not found")
 )
 
 type EngineInfo struct {
@@ -30,6 +31,9 @@ type Engine interface {
 	Start(ctx context.Context, id string) error
 	AddDisk(ctx context.Context, id string, sizeGB int) error
 	RemoveDisk(ctx context.Context, id, diskID string) error
+	SaveRestorePoint(ctx context.Context, id, name string) error
+	Restore(ctx context.Context, id, restorePointID string) error
+	DeleteRestorePoint(ctx context.Context, id, restorePointID string) error
 }
 
 type Offer struct {
@@ -190,4 +194,7 @@ type Machine struct {
 	Progress   Progress  `json:"progress"`
 	Problem    string    `json:"problem,omitempty"`
 	Busy       string    `json:"busy,omitempty"`
+
+	RestorePoints  []RestorePoint `json:"restorePoints"`
+	RestorePointMB int            `json:"restorePointMB,omitempty"`
 }

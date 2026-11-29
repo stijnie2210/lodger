@@ -32,6 +32,9 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 	mux.HandleFunc("POST /api/machines/{id}/start", s.power("start"))
 	mux.HandleFunc("POST /api/machines/{id}/disks", s.addDisk)
 	mux.HandleFunc("DELETE /api/machines/{id}/disks/{disk}", s.removeDisk)
+	mux.HandleFunc("POST /api/machines/{id}/restore-points", s.saveRestorePoint)
+	mux.HandleFunc("POST /api/machines/{id}/restore-points/{rp}/restore", s.restore)
+	mux.HandleFunc("DELETE /api/machines/{id}/restore-points/{rp}", s.deleteRestorePoint)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown endpoint", "")
 	})
@@ -142,6 +145,45 @@ func (s *Server) removeDisk(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+func (s *Server) saveRestorePoint(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Send the restore point's name as name, or an empty name.", "")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.engine.SaveRestorePoint(r.Context(), id, strings.TrimSpace(body.Name)); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("restore point saved", "id", id)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
+	id, rp := r.PathValue("id"), r.PathValue("rp")
+	if err := s.engine.Restore(r.Context(), id, rp); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("machine restored", "id", id, "restorePoint", rp)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) deleteRestorePoint(w http.ResponseWriter, r *http.Request) {
+	id, rp := r.PathValue("id"), r.PathValue("rp")
+	if err := s.engine.DeleteRestorePoint(r.Context(), id, rp); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("restore point deleted", "id", id, "restorePoint", rp)
+	w.WriteHeader(http.StatusAccepted)
+}
+
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	var verr cloud.ValidationError
 	var serr cloud.StateError
@@ -150,6 +192,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, serr.Message, "")
 	case errors.As(err, &verr):
 		writeError(w, http.StatusUnprocessableEntity, verr.Message, verr.Field)
+	case errors.Is(err, cloud.ErrRestorePointNotFound):
+		writeError(w, http.StatusNotFound, "That restore point doesn't exist (anymore).", "")
 	case errors.Is(err, cloud.ErrDiskNotFound):
 		writeError(w, http.StatusNotFound, "That disk doesn't exist (anymore).", "")
 	case errors.Is(err, cloud.ErrNotFound):
