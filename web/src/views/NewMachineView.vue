@@ -3,7 +3,8 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Ban, Globe, KeyRound, Lock, RefreshCw } from 'lucide-vue-next'
 import { api, ApiError } from '../api'
-import { memory, size as sizeText } from '../format'
+import { memory, routeAhead, size as sizeText } from '../format'
+import RouteLine from '../components/RouteLine.vue'
 import { refreshOffer, shared } from '../state'
 import type { Network, Size, Spec } from '../types'
 
@@ -305,7 +306,14 @@ async function submit() {
       <aside class="label-wrap" aria-labelledby="label-title">
         <div class="label">
           <h2 id="label-title" class="visually-hidden">Summary</h2>
-          <p class="label-name" :class="{ empty: !form.name }">{{ form.name || 'No name yet' }}</p>
+          <div class="label-head">
+            <p class="label-name" :class="{ empty: !form.name }">{{ form.name || 'No name yet' }}</p>
+            <p class="muted small">{{ image?.name ?? 'No image chosen' }}</p>
+          </div>
+          <div class="label-route">
+            <RouteLine :progress="routeAhead()" status="queued" label="Route after you create it" />
+            <p class="muted small">Starts queued once you create it.</p>
+          </div>
           <dl class="facts">
             <div>
               <dt>Image</dt>
@@ -421,13 +429,15 @@ legend { padding: 0; margin-bottom: 12px; }
   display: grid;
   gap: 16px;
 }
+.label-head { display: grid; gap: 2px; }
 .label-name {
-  font-family: var(--mono);
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-size: 24px;
+  font-weight: 700;
+  font-stretch: var(--narrow);
+  line-height: 1.15;
   overflow-wrap: anywhere;
 }
+.label-route { display: grid; gap: 8px; padding-bottom: 4px; }
 .label-name.empty { color: var(--muted); }
 .dd-note { display: block; color: var(--muted); font-weight: 500; font-size: 14px; }
 .facts { margin: 0; display: grid; border-top: 1px solid var(--rule-soft); }
