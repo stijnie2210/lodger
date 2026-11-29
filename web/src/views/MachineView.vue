@@ -20,6 +20,8 @@ const machine = ref<Machine | null>(null)
 const missing = ref(false)
 const error = ref('')
 const announcement = ref('')
+const arrivedAt = ref<string | null>(null)
+const justArrived = ref(false)
 const deleting = ref(false)
 const confirming = ref(false)
 const deleteError = ref('')
@@ -56,6 +58,18 @@ watch(
     }
   },
 )
+
+watch(
+  () => machine.value?.status,
+  (next, prev) => {
+    if (next !== 'running' || !prev || prev === 'running') return
+    arrivedAt.value = new Date().toISOString()
+    justArrived.value = true
+    window.setTimeout(() => (justArrived.value = false), 1200)
+  },
+)
+
+const arrival = computed(() => machine.value?.progress.stages[3]?.at ?? arrivedAt.value)
 
 watch(
   () => machine.value?.name,
@@ -147,7 +161,16 @@ async function remove() {
 
       <div class="grid">
         <section class="connect" :class="{ waiting: !access?.ready }" aria-labelledby="connect-title">
-          <h2 id="connect-title" class="section-title">Connect</h2>
+          <div class="connect-head">
+            <h2 id="connect-title" class="section-title">Connect</h2>
+            <p v-if="machine.status === 'running'" class="arrived" :class="{ fresh: justArrived }">
+              <Check :size="18" :stroke-width="3" aria-hidden="true" />Arrived<time
+                v-if="arrival"
+                class="mono"
+                :datetime="arrival"
+              >{{ stampTime(arrival) }}</time>
+            </p>
+          </div>
 
           <template v-if="machine.status === 'failed'">
             <p class="failed-text">
@@ -264,6 +287,25 @@ async function remove() {
 
 .connect { background: var(--label); padding: 28px 32px; display: grid; gap: 16px; }
 
+.connect-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arrived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 2px solid var(--arrived);
+  color: var(--arrived);
+  font-weight: 700;
+  font-stretch: var(--tight);
+  transform: rotate(-2deg);
+}
+.arrived time { font-weight: 600; font-size: 14px; margin-left: 4px; }
+.arrived.fresh { animation: arrive 520ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes arrive {
+  0% { transform: scale(1.5) rotate(-8deg); opacity: 0; }
+  100% { transform: rotate(-2deg); opacity: 1; }
+}
+
 .command {
   display: flex;
   align-items: stretch;
@@ -325,7 +367,26 @@ async function remove() {
   .route-card, .connect { padding: 20px 16px; }
   .plate { padding: 4px 16px; }
   .plate dl > div { grid-template-columns: 1fr; gap: 2px; }
-  .command { flex-direction: column; }
+  .connect-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arrived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 2px solid var(--arrived);
+  color: var(--arrived);
+  font-weight: 700;
+  font-stretch: var(--tight);
+  transform: rotate(-2deg);
+}
+.arrived time { font-weight: 600; font-size: 14px; margin-left: 4px; }
+.arrived.fresh { animation: arrive 520ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes arrive {
+  0% { transform: scale(1.5) rotate(-8deg); opacity: 0; }
+  100% { transform: rotate(-2deg); opacity: 1; }
+}
+
+.command { flex-direction: column; }
   .copy { border-width: 2px 0 0; justify-content: center; min-height: 44px; }
 }
 </style>
