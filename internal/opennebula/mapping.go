@@ -134,7 +134,26 @@ func atoi(s string) int {
 	return n
 }
 
-func machine(v *vm.VM, imageNames map[string]string, user string) cloud.Machine {
+const readyGrace = 5 * time.Minute
+
+func waitingForReady(v *vm.VM, st cloud.Status, now time.Time) (waiting, gaveUp bool) {
+	if st != cloud.StatusRunning || !strings.EqualFold(contextValue(&v.Template.Template, "REPORT_READY"), "YES") {
+		return false, false
+	}
+	if ready, _ := v.UserTemplate.GetStr("READY"); strings.EqualFold(ready, "YES") {
+		return false, false
+	}
+	started := time.Unix(int64(v.STime), 0)
+	if n := len(v.HistoryRecords); n > 0 && v.HistoryRecords[n-1].RSTime > 0 {
+		started = time.Unix(int64(v.HistoryRecords[n-1].RSTime), 0)
+	}
+	if now.Sub(started) < readyGrace {
+		return true, false
+	}
+	return false, true
+}
+
+func machine(v *vm.VM, imageNames map[string]string, user string, now time.Time) cloud.Machine {
 	state, lcm, _ := v.StateString()
 	m := cloud.Machine{
 		ID:         strconv.Itoa(v.ID),
@@ -154,9 +173,29 @@ func machine(v *vm.VM, imageNames map[string]string, user string) cloud.Machine 
 	for _, nic := range v.Template.GetNICs() {
 		m.Addresses = append(m.Addresses, nicAddresses(nic)...)
 	}
+	waiting, gaveUp := waitingForReady(v, m.Status, now)
+	if waiting {
+		m.Status = cloud.StatusStarting
+	}
+	if gaveUp {
+		m.Problem = "The machine didn't report that it finished booting, so SSH may not work yet."
+	}
 	m.Access = cloud.AccessFor(m)
 	m.Progress = progress(v, state, lcm, m.Status)
+	if waiting {
+		m.Progress = cloud.NewProgress(cloud.StageBooting, false, stampsOf(m.Progress))
+	}
 	return m
+}
+
+func stampsOf(p cloud.Progress) [4]*time.Time {
+	var out [4]*time.Time
+	for i := range out {
+		if i < len(p.Stages) {
+			out[i] = p.Stages[i].At
+		}
+	}
+	return out
 }
 
 func stage(state, lcm string) int {

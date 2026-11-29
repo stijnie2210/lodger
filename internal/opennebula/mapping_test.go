@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	dyn "github.com/OpenNebula/one/src/oca/go/src/goca/dynamic"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/schemas/group"
@@ -65,14 +66,14 @@ func TestMachine(t *testing.T) {
 	var v vm.VM
 	load(t, "vm.xml", &v)
 
-	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"}, "tenant")
+	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"}, "tenant", time.Now())
 	if m.Status != cloud.StatusRunning || m.CPU != 2 || m.MemoryMB != 4096 || m.User != "ubuntu" || m.Image != "Ubuntu 26.04" {
 		t.Errorf("machine: %+v", m)
 	}
 	if m.Owner != "tenant" || !m.Mine {
 		t.Errorf("owner: %q mine=%v", m.Owner, m.Mine)
 	}
-	if other := machine(&v, nil, "someone-else"); other.Mine {
+	if other := machine(&v, nil, "someone-else", time.Now()); other.Mine {
 		t.Error("a machine owned by tenant is not mine for someone-else")
 	}
 	if len(m.Addresses) != 3 {
@@ -215,7 +216,7 @@ func TestProfileKeys(t *testing.T) {
 func TestProgress(t *testing.T) {
 	var v vm.VM
 	load(t, "vm.xml", &v)
-	m := machine(&v, nil, "tenant")
+	m := machine(&v, nil, "tenant", time.Now())
 	p := m.Progress
 	if p.Current != cloud.StageRunning || p.Failed || len(p.Stages) != 4 {
 		t.Fatalf("%+v", p)
@@ -240,5 +241,44 @@ func TestProgress(t *testing.T) {
 		if got := stage(in[0], in[1]); got != want {
 			t.Errorf("stage(%s, %s) = %d, want %d", in[0], in[1], got, want)
 		}
+	}
+}
+
+func TestWaitsForReportReady(t *testing.T) {
+	raw, err := os.ReadFile("testdata/vm.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withReport := strings.Replace(string(raw), "<USERNAME><![CDATA[ubuntu]]></USERNAME></CONTEXT>", "<USERNAME><![CDATA[ubuntu]]></USERNAME><REPORT_READY><![CDATA[YES]]></REPORT_READY></CONTEXT>", 1)
+	if withReport == string(raw) {
+		t.Fatal("fixture changed: no CONTEXT to extend")
+	}
+	booted := time.Unix(1764000020, 0)
+
+	var v vm.VM
+	if err := xml.Unmarshal([]byte(withReport), &v); err != nil {
+		t.Fatal(err)
+	}
+	m := machine(&v, nil, "tenant", booted.Add(20*time.Second))
+	if m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting || m.Access.Ready {
+		t.Errorf("not ready yet: %s %d ready=%v", m.Status, m.Progress.Current, m.Access.Ready)
+	}
+	if late := machine(&v, nil, "tenant", booted.Add(6*time.Minute)); late.Status != cloud.StatusRunning || !strings.Contains(late.Problem, "didn't report") {
+		t.Errorf("gave up waiting: %s %q", late.Status, late.Problem)
+	}
+
+	ready := strings.Replace(withReport, "<USER_TEMPLATE></USER_TEMPLATE>", "<USER_TEMPLATE><READY><![CDATA[YES]]></READY></USER_TEMPLATE>", 1)
+	var r vm.VM
+	if err := xml.Unmarshal([]byte(ready), &r); err != nil {
+		t.Fatal(err)
+	}
+	if m := machine(&r, nil, "tenant", booted.Add(20*time.Second)); m.Status != cloud.StatusRunning || m.Problem != "" {
+		t.Errorf("ready: %s %q", m.Status, m.Problem)
+	}
+
+	var plain vm.VM
+	xml.Unmarshal(raw, &plain)
+	if m := machine(&plain, nil, "tenant", booted.Add(time.Second)); m.Status != cloud.StatusRunning {
+		t.Errorf("templates without REPORT_READY stay as they were: %s", m.Status)
 	}
 }

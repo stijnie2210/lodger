@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/OpenNebula/one/src/oca/go/src/goca"
 	"github.com/OpenNebula/one/src/oca/go/src/goca/parameters"
@@ -157,7 +158,7 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	names := e.imageNames(ctx)
 	out := make([]cloud.Machine, 0, len(pool.VMs))
 	for i := range pool.VMs {
-		out = append(out, machine(&pool.VMs[i], names, e.user))
+		out = append(out, machine(&pool.VMs[i], names, e.user, time.Now()))
 	}
 	return out, nil
 }
@@ -174,7 +175,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(v, e.imageNames(ctx), e.user), nil
+	return machine(v, e.imageNames(ctx), e.user, time.Now()), nil
 }
 
 func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
