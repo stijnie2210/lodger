@@ -2,7 +2,7 @@
 
 Lodger is a small web UI for people who rent a slice of someone else's cloud. Your provider gives you a group, a quota and API credentials; Lodger runs on your own machine with those credentials and lets you create a machine, follow it while it boots and copy the SSH command to reach it. You don't need to know what a template, a context or an address range is, and your provider doesn't have to install anything.
 
-Engines: OpenNebula and Incus. Proxmox is planned.
+Engines: OpenNebula and Incus.
 
 ## Status
 
@@ -36,7 +36,7 @@ chmod 600 ~/.one/one_auth
 
 On start Lodger logs the OpenNebula version it connected to.
 
-Lodger acts with your cloud credentials and can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
+Lodger acts with your cloud credentials. It shows your own machines by default; under Group it also shows your group's, and it can delete any machine your account may delete, including machines other people in your group made. Point it at a test cloud first. It only answers requests for its own host name (against DNS rebinding) and refuses cross-origin writes, but anyone who can reach the port can act as you. Keep it on localhost.
 
 ## Use it with Incus
 
@@ -89,11 +89,16 @@ Checked on 2026-11-29 against OpenNebula 6.10.0.1 (miniONE 6.10.3 in an Ubuntu 2
 - [x] `vmpool.infoextended` returns NIC addresses and the history record
 - [x] `user.info` with id `-1` returns the current user, and a normal user may read their own group (for group quota)
 - [x] the network pool includes address ranges, without `USED_LEASES` per range
+- [x] stop (power-off) and start (resume), with ssh working again after the restart
+- [x] `REPORT_READY` / `READY=YES` through OneGate, about 13 seconds after RUNNING in the lab
+- [x] custom CPU, memory and a bigger first disk (2 CPU, 1.5 GB and 3 GB arrived in the guest, filesystem grown)
+- [x] attaching and detaching a volatile disk as a normal user (appeared as `/dev/vdb`)
+- [x] three simultaneous creates on a network whose first range is MAC-only got three different addresses
 - [x] quota values `-1` (use the default quota) and `-2` (unlimited) are resolved as assumed, and the tightest of user and group wins (tested with a group CPU of `-1` against a default of 5, a group memory of `-2`, and a user limit of 2 machines under a group limit of 6)
 
 ## Verified on Incus
 
-Checked on 2026-11-29 against Incus 6.0.5 (Ubuntu's package) with a client certificate restricted to one project with limits: images, networks and quota as a restricted client, creating a Debian 13 cloud container and an Ubuntu 24.04 cloud VM, ssh into both with the chosen key, and deleting them.
+Checked on 2026-11-29 against Incus 6.0.5 (Ubuntu's package) with a client certificate restricted to one project with limits: images, networks and quota as a restricted client; creating a Debian 13 cloud container and an Ubuntu 24.04 cloud VM and ssh into both with the chosen key; stop, start and ssh again; a custom VM with 2 CPU, 1.5 GB and a 15 GB disk; an extra disk on both (a SCSI disk in the VM, a mount at `/mnt/data-1` in the container) and removing it; deleting them.
 
 ## Development
 
@@ -103,5 +108,5 @@ make dev-web    # Vite on :5173, proxies /api to :7878
 make test       # Go tests and the TypeScript check
 ```
 
-The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
+The Go code is in `internal/`: `cloud` is the engine-neutral model, `opennebula`, `incus` and `demo` are engines, `server` is the HTTP API. The web UI is in `web/` (Vue 3, TypeScript, Vite) and is embedded in the binary from `web/dist`.
 
