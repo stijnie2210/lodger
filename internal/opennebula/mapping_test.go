@@ -66,14 +66,14 @@ func TestMachine(t *testing.T) {
 	var v vm.VM
 	load(t, "vm.xml", &v)
 
-	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"}, "tenant", time.Now())
+	m := machine(&v, map[string]string{"210": "Ubuntu 26.04"}, "tenant", time.Now(), time.Time{})
 	if m.Status != cloud.StatusRunning || m.CPU != 2 || m.MemoryMB != 4096 || m.User != "ubuntu" || m.Image != "Ubuntu 26.04" {
 		t.Errorf("machine: %+v", m)
 	}
 	if m.Owner != "tenant" || !m.Mine {
 		t.Errorf("owner: %q mine=%v", m.Owner, m.Mine)
 	}
-	if other := machine(&v, nil, "someone-else", time.Now()); other.Mine {
+	if other := machine(&v, nil, "someone-else", time.Now(), time.Time{}); other.Mine {
 		t.Error("a machine owned by tenant is not mine for someone-else")
 	}
 	if len(m.Addresses) != 3 {
@@ -216,7 +216,7 @@ func TestProfileKeys(t *testing.T) {
 func TestProgress(t *testing.T) {
 	var v vm.VM
 	load(t, "vm.xml", &v)
-	m := machine(&v, nil, "tenant", time.Now())
+	m := machine(&v, nil, "tenant", time.Now(), time.Time{})
 	p := m.Progress
 	if p.Current != cloud.StageRunning || p.Failed || len(p.Stages) != 4 {
 		t.Fatalf("%+v", p)
@@ -259,11 +259,11 @@ func TestWaitsForReportReady(t *testing.T) {
 	if err := xml.Unmarshal([]byte(withReport), &v); err != nil {
 		t.Fatal(err)
 	}
-	m := machine(&v, nil, "tenant", booted.Add(20*time.Second))
+	m := machine(&v, nil, "tenant", booted.Add(20*time.Second), time.Time{})
 	if m.Status != cloud.StatusStarting || m.Progress.Current != cloud.StageBooting || m.Access.Ready {
 		t.Errorf("not ready yet: %s %d ready=%v", m.Status, m.Progress.Current, m.Access.Ready)
 	}
-	if late := machine(&v, nil, "tenant", booted.Add(6*time.Minute)); late.Status != cloud.StatusRunning || !strings.Contains(late.Problem, "didn't report") {
+	if late := machine(&v, nil, "tenant", booted.Add(6*time.Minute), time.Time{}); late.Status != cloud.StatusRunning || !strings.Contains(late.Problem, "didn't report") {
 		t.Errorf("gave up waiting: %s %q", late.Status, late.Problem)
 	}
 
@@ -272,13 +272,18 @@ func TestWaitsForReportReady(t *testing.T) {
 	if err := xml.Unmarshal([]byte(ready), &r); err != nil {
 		t.Fatal(err)
 	}
-	if m := machine(&r, nil, "tenant", booted.Add(20*time.Second)); m.Status != cloud.StatusRunning || m.Problem != "" {
+	if m := machine(&r, nil, "tenant", booted.Add(20*time.Second), time.Time{}); m.Status != cloud.StatusRunning || m.Problem != "" {
 		t.Errorf("ready: %s %q", m.Status, m.Problem)
+	}
+
+	resumed := booted.Add(time.Hour)
+	if m := machine(&v, nil, "tenant", resumed.Add(30*time.Second), resumed); m.Status != cloud.StatusStarting {
+		t.Errorf("the grace period counts from a resume: %s", m.Status)
 	}
 
 	var plain vm.VM
 	xml.Unmarshal(raw, &plain)
-	if m := machine(&plain, nil, "tenant", booted.Add(time.Second)); m.Status != cloud.StatusRunning {
+	if m := machine(&plain, nil, "tenant", booted.Add(time.Second), time.Time{}); m.Status != cloud.StatusRunning {
 		t.Errorf("templates without REPORT_READY stay as they were: %s", m.Status)
 	}
 }

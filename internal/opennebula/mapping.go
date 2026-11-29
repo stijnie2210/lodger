@@ -136,8 +136,12 @@ func atoi(s string) int {
 
 const readyGrace = 5 * time.Minute
 
-func waitingForReady(v *vm.VM, st cloud.Status, now time.Time) (waiting, gaveUp bool) {
-	if st != cloud.StatusRunning || !strings.EqualFold(contextValue(&v.Template.Template, "REPORT_READY"), "YES") {
+func reportsReady(v *vm.VM) bool {
+	return strings.EqualFold(contextValue(&v.Template.Template, "REPORT_READY"), "YES")
+}
+
+func waitingForReady(v *vm.VM, st cloud.Status, now, resumed time.Time) (waiting, gaveUp bool) {
+	if st != cloud.StatusRunning || !reportsReady(v) {
 		return false, false
 	}
 	if ready, _ := v.UserTemplate.GetStr("READY"); strings.EqualFold(ready, "YES") {
@@ -147,13 +151,16 @@ func waitingForReady(v *vm.VM, st cloud.Status, now time.Time) (waiting, gaveUp 
 	if n := len(v.HistoryRecords); n > 0 && v.HistoryRecords[n-1].RSTime > 0 {
 		started = time.Unix(int64(v.HistoryRecords[n-1].RSTime), 0)
 	}
+	if resumed.After(started) {
+		started = resumed
+	}
 	if now.Sub(started) < readyGrace {
 		return true, false
 	}
 	return false, true
 }
 
-func machine(v *vm.VM, imageNames map[string]string, user string, now time.Time) cloud.Machine {
+func machine(v *vm.VM, imageNames map[string]string, user string, now, resumed time.Time) cloud.Machine {
 	state, lcm, _ := v.StateString()
 	m := cloud.Machine{
 		ID:         strconv.Itoa(v.ID),
@@ -173,7 +180,7 @@ func machine(v *vm.VM, imageNames map[string]string, user string, now time.Time)
 	for _, nic := range v.Template.GetNICs() {
 		m.Addresses = append(m.Addresses, nicAddresses(nic)...)
 	}
-	waiting, gaveUp := waitingForReady(v, m.Status, now)
+	waiting, gaveUp := waitingForReady(v, m.Status, now, resumed)
 	if waiting {
 		m.Status = cloud.StatusStarting
 	}

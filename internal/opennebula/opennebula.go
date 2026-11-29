@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,9 @@ type Engine struct {
 
 	groupOnce sync.Once
 	group     string
+
+	mu      sync.Mutex
+	resumed map[int]time.Time
 }
 
 func ConfigFromEnv() Config {
@@ -57,7 +61,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user}, nil
+	return &Engine{ctrl: goca.NewController(client), home: cfg.Home, user: user, resumed: map[int]time.Time{}}, nil
 }
 
 func readAuth(path string) (string, string, error) {
@@ -158,7 +162,7 @@ func (e *Engine) Machines(ctx context.Context, group bool) ([]cloud.Machine, err
 	names := e.imageNames(ctx)
 	out := make([]cloud.Machine, 0, len(pool.VMs))
 	for i := range pool.VMs {
-		out = append(out, machine(&pool.VMs[i], names, e.user, time.Now()))
+		out = append(out, machine(&pool.VMs[i], names, e.user, time.Now(), e.resumedAt(pool.VMs[i].ID)))
 	}
 	return out, nil
 }
@@ -175,7 +179,7 @@ func (e *Engine) Machine(ctx context.Context, id string) (cloud.Machine, error) 
 		}
 		return cloud.Machine{}, err
 	}
-	return machine(v, e.imageNames(ctx), e.user, time.Now()), nil
+	return machine(v, e.imageNames(ctx), e.user, time.Now(), e.resumedAt(n)), nil
 }
 
 func (e *Engine) Create(ctx context.Context, spec cloud.Spec) (cloud.Machine, error) {
@@ -236,10 +240,25 @@ func (e *Engine) Start(ctx context.Context, id string) error {
 		return err
 	}
 	n, _ := parseID(id)
-	if err := e.ctrl.VM(n).ResumeContext(ctx); err != nil {
+	ctl := e.ctrl.VM(n)
+	if v, err := ctl.InfoContext(ctx, false); err == nil && reportsReady(v) {
+		if err := ctl.UpdateContext(ctx, `READY="NO"`, parameters.Merge); err != nil {
+			slog.Warn("could not reset READY before starting", "id", id, "err", err)
+		}
+	}
+	if err := ctl.ResumeContext(ctx); err != nil {
 		return fmt.Errorf("starting machine %s: %w", id, err)
 	}
+	e.mu.Lock()
+	e.resumed[n] = time.Now()
+	e.mu.Unlock()
 	return nil
+}
+
+func (e *Engine) resumedAt(id int) time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.resumed[id]
 }
 
 func (e *Engine) Delete(ctx context.Context, id string) error {
