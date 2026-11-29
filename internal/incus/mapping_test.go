@@ -552,3 +552,33 @@ func TestPendingImages(t *testing.T) {
 		t.Errorf("a failed import can be dismissed: %+v", got[0])
 	}
 }
+
+func TestDefaultUsersOnTheImageServer(t *testing.T) {
+	want := map[string]string{
+		"Ubuntu": "ubuntu", "Debian": "debian", "Fedora": "fedora", "Almalinux": "almalinux",
+		"Rockylinux": "cloud-user", "Centos": "cloud-user", "Opensuse": "sles", "Archlinux": "arch", "Alpine": "alpine",
+		"Something else": "root",
+	}
+	for os, user := range want {
+		if got := defaultUser(os); got != user {
+			t.Errorf("defaultUser(%q) = %q, want %q (read from cloud.cfg in the images.linuxcontainers.org cloud images)", os, got, user)
+		}
+	}
+}
+
+func TestCloudInitUnlocksTheLoginUserForKeys(t *testing.T) {
+	out, err := cloudInit("cloud-user", "ssh-ed25519 AAAA k", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"usermod -p '*'`) && !strings.Contains(out, `usermod -p '*'`) {
+		t.Errorf("a locked login user gets '*' instead of '!', so sshd without PAM accepts the key: %s", out)
+	}
+	if !strings.Contains(out, `,"sh","cloud-user"]`) {
+		t.Errorf("the user is passed as an argument, not pasted into the script: %s", out)
+	}
+	root, _ := cloudInit("", "k", false)
+	if !strings.Contains(root, `,"sh","root"]`) {
+		t.Errorf("no user means root: %s", root)
+	}
+}

@@ -26,13 +26,13 @@ var defaultUsers = map[string]string{
 	"ubuntu":      "ubuntu",
 	"debian":      "debian",
 	"fedora":      "fedora",
-	"rockylinux":  "rocky",
+	"rockylinux":  "cloud-user",
 	"almalinux":   "almalinux",
-	"centos":      "centos",
+	"centos":      "cloud-user",
 	"alpinelinux": "alpine",
 	"alpine":      "alpine",
 	"archlinux":   "arch",
-	"opensuse":    "opensuse",
+	"opensuse":    "sles",
 }
 
 func defaultUser(os string) string {
@@ -643,6 +643,15 @@ func pendingMachine(name, project string, p *pendingState) cloud.Machine {
 	return machine(api.InstanceFull{Instance: api.Instance{Name: name, Status: "Pending", CreatedAt: p.since}}, project, p, initUnknown)
 }
 
+const unlockForKeys = `case "$(getent shadow "$1" | cut -d: -f2)" in '!'*) usermod -p '*' "$1" ;; esac; true`
+
+func loginUser(user string) string {
+	if user == "" {
+		return "root"
+	}
+	return user
+}
+
 const machineIDReset = "command -v systemd-machine-id-setup >/dev/null || exit 0; rm -f /etc/machine-id && systemd-machine-id-setup"
 
 const dhcpByMAC = `{"version":2,"ethernets":{"lodger-en":{"match":{"name":"en*"},"dhcp4":true,"dhcp-identifier":"mac"},"lodger-eth":{"match":{"name":"eth*"},"dhcp4":true,"dhcp-identifier":"mac"}}}`
@@ -656,7 +665,10 @@ func cloudInit(user, key string, freshMachineID bool) (string, error) {
 		"ssh_authorized_keys": []string{key},
 		"package_update":      true,
 		"packages":            []string{"openssh-server"},
-		"runcmd":              [][]string{{"sh", "-c", "systemctl enable --now ssh 2>/dev/null || systemctl enable --now sshd 2>/dev/null || rc-update add sshd default 2>/dev/null; rc-service sshd start 2>/dev/null || true"}},
+		"runcmd": [][]string{
+			{"sh", "-c", "systemctl enable --now ssh 2>/dev/null || systemctl enable --now sshd 2>/dev/null || rc-update add sshd default 2>/dev/null; rc-service sshd start 2>/dev/null || true"},
+			{"sh", "-c", unlockForKeys, "sh", loginUser(user)},
+		},
 	}
 	if freshMachineID {
 		doc["bootcmd"] = [][]string{{"cloud-init-per", "instance", "lodger-machine-id", "sh", "-c", machineIDReset}}
