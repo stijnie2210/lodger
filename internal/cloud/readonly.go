@@ -46,6 +46,8 @@ func (readOnly) Resize(context.Context, string, int, int) error { return StateEr
 
 func (readOnly) SaveImage(context.Context, string, string) error { return StateError{readOnlyMessage} }
 
+func (readOnly) ImportImage(context.Context, ImportSpec) error { return StateError{readOnlyMessage} }
+
 func (readOnly) DeleteImage(context.Context, string) error { return StateError{readOnlyMessage} }
 
 func (readOnly) Restore(context.Context, string, string) error { return StateError{readOnlyMessage} }

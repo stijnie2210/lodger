@@ -92,7 +92,7 @@ func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
 			e.group = me.GName
 		}
 	})
-	return cloud.EngineInfo{Name: "OpenNebula", ScopeKind: "group", Scope: e.group, Owners: true}
+	return cloud.EngineInfo{Name: "OpenNebula", ScopeKind: "group", Scope: e.group, Owners: true, Import: cloud.ImportFromURL}
 }
 
 type snapshot struct {
@@ -158,7 +158,11 @@ func (e *Engine) diskImages(ctx context.Context, tpls *tmpl.Pool) map[int]diskIm
 		if st, err := img.State(); err == nil {
 			state = st.String()
 		}
-		out[id] = diskImage{sizeMB: img.Size, persistent: img.Persistent != nil && *img.Persistent == 1, state: state}
+		ds := -1
+		if img.DatastoreID != nil {
+			ds = *img.DatastoreID
+		}
+		out[id] = diskImage{sizeMB: img.Size, persistent: img.Persistent != nil && *img.Persistent == 1, state: state, datastore: ds}
 	}
 	return out
 }
@@ -650,6 +654,46 @@ func (e *Engine) dropImage(imageID int) {
 			slog.Warn("couldn't delete the saved disk after a failed save", "image", imageID, "err", err)
 		}
 	}
+}
+
+func (e *Engine) imageDatastore(ctx context.Context) int {
+	tpls, err := e.ctrl.Templates().InfoContext(ctx, parameters.PoolWhoAll)
+	if err != nil {
+		return 1
+	}
+	count := map[int]int{}
+	for _, d := range e.diskImages(ctx, tpls) {
+		if d.datastore >= 0 {
+			count[d.datastore]++
+		}
+	}
+	best, most := 1, 0
+	for ds, n := range count {
+		if n > most || n == most && ds < best {
+			best, most = ds, n
+		}
+	}
+	return best
+}
+
+func (e *Engine) ImportImage(ctx context.Context, spec cloud.ImportSpec) error {
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.ValidateImport(spec, cloud.ImportFromURL, offer); err != nil {
+		return err
+	}
+	ds := e.imageDatastore(ctx)
+	imageID, err := e.ctrl.Images().CreateContext(ctx, importImageTemplate(spec.Name, spec.URL), uint(ds))
+	if err != nil {
+		return fmt.Errorf("importing the image: %w", err)
+	}
+	if _, err := e.ctrl.Templates().CreateContext(ctx, importedTemplate(spec.Name, spec.URL, spec.User, imageID)); err != nil {
+		go e.dropImage(imageID)
+		return fmt.Errorf("making a template for the imported image: %w", err)
+	}
+	return nil
 }
 
 func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {

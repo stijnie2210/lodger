@@ -372,3 +372,29 @@ func TestSaveImage(t *testing.T) {
 		t.Errorf("unused now: %v", err)
 	}
 }
+
+func TestImportImage(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC)}
+	e := New(t.TempDir(), c.now)
+	if e.Info(ctx).Import != cloud.ImportFromURL {
+		t.Error("the demo imports from a URL")
+	}
+	spec := cloud.ImportSpec{Name: "noble", URL: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img", User: "ubuntu"}
+	if err := e.ImportImage(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := e.Offer(ctx)
+	img := o.Images[len(o.Images)-1]
+	if img.Name != "noble" || img.ImportedFrom == "" || img.Usable || !img.Deletable || img.User != "ubuntu" {
+		t.Errorf("while downloading: %+v", img)
+	}
+	c.advance(9 * time.Second)
+	o, _ = e.Offer(ctx)
+	if !o.Images[len(o.Images)-1].Usable {
+		t.Error("usable once downloaded")
+	}
+	if err := e.DeleteImage(ctx, img.ID); err != nil {
+		t.Errorf("imported images can be deleted: %v", err)
+	}
+}

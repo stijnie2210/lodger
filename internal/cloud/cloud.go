@@ -19,6 +19,7 @@ type EngineInfo struct {
 	Scope     string `json:"scope"`
 	Owners    bool   `json:"owners"`
 	ReadOnly  bool   `json:"readOnly,omitempty"`
+	Import    string `json:"import,omitempty"`
 }
 
 type Engine interface {
@@ -38,6 +39,7 @@ type Engine interface {
 	Resize(ctx context.Context, id string, cpu, memoryMB int) error
 	SaveImage(ctx context.Context, id, name string) error
 	DeleteImage(ctx context.Context, imageID string) error
+	ImportImage(ctx context.Context, spec ImportSpec) error
 }
 
 type Offer struct {
@@ -49,19 +51,20 @@ type Offer struct {
 }
 
 type Image struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	User        string `json:"user"`
-	CPU         int    `json:"cpu"`
-	MemoryMB    int    `json:"memoryMB"`
-	Kind        Kind   `json:"kind"`
-	Usable      bool   `json:"usable"`
-	Problem     string `json:"problem,omitempty"`
-	Limits      Limits `json:"limits"`
-	SavedFrom   string `json:"savedFrom,omitempty"`
-	SizeMB      int    `json:"sizeMB,omitempty"`
-	Deletable   bool   `json:"deletable,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	User         string `json:"user"`
+	CPU          int    `json:"cpu"`
+	MemoryMB     int    `json:"memoryMB"`
+	Kind         Kind   `json:"kind"`
+	Usable       bool   `json:"usable"`
+	Problem      string `json:"problem,omitempty"`
+	Limits       Limits `json:"limits"`
+	SavedFrom    string `json:"savedFrom,omitempty"`
+	ImportedFrom string `json:"importedFrom,omitempty"`
+	SizeMB       int    `json:"sizeMB,omitempty"`
+	Deletable    bool   `json:"deletable,omitempty"`
 }
 
 type Limits struct {

@@ -35,6 +35,7 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 	mux.HandleFunc("POST /api/machines/{id}/resize", s.resize)
 	mux.HandleFunc("POST /api/machines/{id}/image", s.saveImage)
 	mux.HandleFunc("DELETE /api/images/{image}", s.deleteImage)
+	mux.HandleFunc("POST /api/images", s.importImage)
 	mux.HandleFunc("POST /api/machines/{id}/restore-points", s.saveRestorePoint)
 	mux.HandleFunc("POST /api/machines/{id}/restore-points/{rp}/restore", s.restore)
 	mux.HandleFunc("DELETE /api/machines/{id}/restore-points/{rp}", s.deleteRestorePoint)
@@ -164,6 +165,23 @@ func (s *Server) saveImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("machine saved as image", "id", id)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) importImage(w http.ResponseWriter, r *http.Request) {
+	var spec cloud.ImportSpec
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&spec); err != nil {
+		writeError(w, http.StatusBadRequest, "The request is not valid JSON for an image to import.", "")
+		return
+	}
+	spec.Name, spec.URL, spec.User, spec.Alias = strings.TrimSpace(spec.Name), strings.TrimSpace(spec.URL), strings.TrimSpace(spec.User), strings.TrimSpace(spec.Alias)
+	if err := s.engine.ImportImage(r.Context(), spec); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("image import started", "name", spec.Name)
 	w.WriteHeader(http.StatusAccepted)
 }
 

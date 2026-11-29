@@ -596,3 +596,41 @@ func TestSavedTemplate(t *testing.T) {
 		t.Errorf("someone else's saved image is usable but not deletable here: %+v", imgs[0])
 	}
 }
+
+func TestImportedTemplate(t *testing.T) {
+	img := importImageTemplate("noble", "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img?a=1&b=<2>")
+	var it dyn.Template
+	if err := xml.Unmarshal([]byte(img), &it); err != nil {
+		t.Fatalf("%v\n%s", err, img)
+	}
+	if p, _ := it.GetStr("PATH"); p != "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img?a=1&b=<2>" {
+		t.Errorf("PATH survives escaping: %q", p)
+	}
+	if v, _ := it.GetStr("PERSISTENT"); v != "NO" {
+		t.Errorf("PERSISTENT = %q", v)
+	}
+	out := importedTemplate("noble", "https://example.net/x.img", "ubuntu", 42)
+	var parsed dyn.Template
+	if err := xml.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if id, _ := parsed.GetStrFromVec("DISK", "IMAGE_ID"); id != "42" {
+		t.Errorf("disk %q", id)
+	}
+	for k, want := range map[string]string{"USERNAME": "ubuntu", "REPORT_READY": "NO", "NETWORK": "YES"} {
+		if got, _ := parsed.GetStrFromVec("CONTEXT", k); got != want {
+			t.Errorf("CONTEXT %s = %q, want %q", k, got, want)
+		}
+	}
+	var tpl tmpl.Template
+	tpl.ID, tpl.Name, tpl.UName = 400, "noble", "tenant"
+	xml.Unmarshal([]byte(out), &tpl.Template)
+	imgs := images(&tmpl.Pool{Templates: []tmpl.Template{tpl}}, map[int]diskImage{42: {sizeMB: 3584, state: "LOCKED"}}, "tenant")
+	if imgs[0].ImportedFrom != "https://example.net/x.img" || !imgs[0].Deletable || imgs[0].Usable || !strings.Contains(imgs[0].Problem, "downloading") || imgs[0].User != "ubuntu" {
+		t.Errorf("an imported image that is still downloading: %+v", imgs[0])
+	}
+	ctxOut := extraTemplate(&tpl.Template, cloud.Size{CPU: 1, MemoryMB: 1024}, "0", "", "k")
+	if strings.Contains(ctxOut, "<TOKEN>") {
+		t.Errorf("an imported image says it can't report READY, so Lodger doesn't ask for it: %s", ctxOut)
+	}
+}

@@ -45,7 +45,7 @@ func SavedImageFor(o Offer, id string) (Image, error) {
 	for _, img := range o.Images {
 		if img.ID == id {
 			if !img.Deletable {
-				return Image{}, StateError{"Lodger only deletes images it saved for you."}
+				return Image{}, StateError{"Lodger only deletes images it saved or imported for you."}
 			}
 			return img, nil
 		}

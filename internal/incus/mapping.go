@@ -56,7 +56,45 @@ func kindOf(t string) cloud.Kind {
 	return cloud.KindContainer
 }
 
-const savedFromProperty = "lodger.saved-from"
+const (
+	savedFromProperty    = "lodger.saved-from"
+	importedFromProperty = "lodger.imported-from"
+)
+
+type importState struct {
+	alias string
+	kind  cloud.Kind
+	err   string
+	since time.Time
+}
+
+const importFailureShown = 15 * time.Minute
+
+func pendingImages(imports map[string]*importState, now time.Time) []cloud.Image {
+	var out []cloud.Image
+	for name, s := range imports {
+		if s.err != "" && now.Sub(s.since) > importFailureShown {
+			continue
+		}
+		img := cloud.Image{
+			ID:           pendingImagePrefix + name,
+			Name:         name,
+			Description:  "Imported from " + s.alias,
+			Kind:         s.kind,
+			ImportedFrom: s.alias,
+			Problem:      "Still downloading. It can be used once Incus has fetched it.",
+		}
+		if s.err != "" {
+			img.Problem = "Downloading this image failed: " + s.err
+			img.Deletable = true
+		}
+		out = append(out, img)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
+	return out
+}
+
+const pendingImagePrefix = "pending:"
 
 func imageName(img api.Image) string {
 	if len(img.Aliases) > 0 {
@@ -117,6 +155,12 @@ func images(list []api.Image, st storage) []cloud.Image {
 		if from := img.Properties[savedFromProperty]; from != "" {
 			i.SavedFrom = from
 			i.Description = "Saved from " + from
+			i.Deletable = true
+			i.SizeMB = int(img.Size / (1 << 20))
+		}
+		if from := img.Properties[importedFromProperty]; from != "" {
+			i.ImportedFrom = from
+			i.Description = "Imported from " + from
 			i.Deletable = true
 			i.SizeMB = int(img.Size / (1 << 20))
 		}

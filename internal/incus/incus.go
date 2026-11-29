@@ -44,6 +44,7 @@ type Engine struct {
 	projectAt  time.Time
 	projectOff string
 	inits      map[string]string
+	imports    map[string]*importState
 	waiting    map[string]bool
 }
 
@@ -105,7 +106,7 @@ func New(cfg Config) (*Engine, error) {
 }
 
 func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
-	return cloud.EngineInfo{Name: "Incus", ScopeKind: "project", Scope: e.project, Owners: false}
+	return cloud.EngineInfo{Name: "Incus", ScopeKind: "project", Scope: e.project, Owners: false, Import: cloud.ImportFromImageServer}
 }
 
 func (e *Engine) Version() string { return e.version }
@@ -147,8 +148,11 @@ func (e *Engine) Offer(ctx context.Context) (cloud.Offer, error) {
 	if err != nil {
 		return cloud.Offer{}, fmt.Errorf("reading project %s: %w", e.project, err)
 	}
+	e.mu.Lock()
+	pending := pendingImages(e.imports, time.Now())
+	e.mu.Unlock()
 	o := cloud.Offer{
-		Images:   images(imgs, e.storage()),
+		Images:   append(images(imgs, e.storage()), pending...),
 		Networks: networks(nets, states),
 		Keys:     cloud.LocalKeys(e.home),
 		Quota:    quota(state),
@@ -764,6 +768,79 @@ func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
 	})
 }
 
+func (e *Engine) ImportImage(ctx context.Context, spec cloud.ImportSpec) error {
+	offer, err := e.Offer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := cloud.ValidateImport(spec, cloud.ImportFromImageServer, offer); err != nil {
+		return err
+	}
+	imageType := "container"
+	if spec.Kind == cloud.KindVM {
+		imageType = typeVM
+	}
+	from := strings.TrimPrefix(cloud.DefaultImageServer, "https://") + "/" + spec.Alias
+	e.mu.Lock()
+	if e.imports == nil {
+		e.imports = map[string]*importState{}
+	}
+	if s, ok := e.imports[spec.Name]; ok && s.err == "" {
+		e.mu.Unlock()
+		return cloud.ValidationError{Field: "name", Message: "An image with that name is already being imported."}
+	}
+	state := &importState{alias: from, kind: spec.Kind, since: time.Now()}
+	e.imports[spec.Name] = state
+	e.mu.Unlock()
+	post := api.ImagesPost{
+		Source: &api.ImagesPostSource{
+			ImageSource: api.ImageSource{Server: cloud.DefaultImageServer, Protocol: "simplestreams", Alias: spec.Alias, ImageType: imageType},
+			Type:        "image",
+			Mode:        "pull",
+		},
+		Aliases: []api.ImageAlias{{Name: spec.Name, Description: "Imported from " + from}},
+	}
+	go func() {
+		err := e.pullImage(post, spec.Name, from)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err != nil {
+			e.log.Error("importing image failed", "name", spec.Name, "err", err)
+			state.err, state.since = err.Error(), time.Now()
+			return
+		}
+		delete(e.imports, spec.Name)
+	}()
+	return nil
+}
+
+func (e *Engine) pullImage(post api.ImagesPost, name, from string) error {
+	op, err := e.client.CreateImage(post, nil)
+	if err == nil {
+		err = op.Wait()
+	}
+	if err != nil {
+		return err
+	}
+	alias, _, err := e.client.GetImageAlias(name)
+	if err != nil {
+		return fmt.Errorf("finding the imported image: %w", err)
+	}
+	img, etag, err := e.client.GetImage(alias.Target)
+	if err != nil {
+		return fmt.Errorf("reading the imported image: %w", err)
+	}
+	put := img.Writable()
+	if put.Properties == nil {
+		put.Properties = map[string]string{}
+	}
+	put.Properties[importedFromProperty] = from
+	if err := e.client.UpdateImage(alias.Target, put, etag); err != nil {
+		return fmt.Errorf("marking the imported image: %w", err)
+	}
+	return nil
+}
+
 func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
 	offer, err := e.Offer(ctx)
 	if err != nil {
@@ -771,6 +848,12 @@ func (e *Engine) DeleteImage(ctx context.Context, imageID string) error {
 	}
 	if _, err := cloud.SavedImageFor(offer, imageID); err != nil {
 		return err
+	}
+	if name, ok := strings.CutPrefix(imageID, pendingImagePrefix); ok {
+		e.mu.Lock()
+		delete(e.imports, name)
+		e.mu.Unlock()
+		return nil
 	}
 	op, err := e.client.DeleteImage(imageID)
 	if err == nil {

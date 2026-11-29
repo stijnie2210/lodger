@@ -73,6 +73,11 @@ func (r *recorder) DeleteImage(context.Context, string) error {
 	return nil
 }
 
+func (r *recorder) ImportImage(context.Context, ImportSpec) error {
+	r.calls = append(r.calls, "import")
+	return nil
+}
+
 func TestReadOnlyBlocksEveryWrite(t *testing.T) {
 	ctx := context.Background()
 	rec := &recorder{}
@@ -95,6 +100,7 @@ func TestReadOnlyBlocksEveryWrite(t *testing.T) {
 		e.Resize(ctx, "1", 2, 2048),
 		e.SaveImage(ctx, "1", "x"),
 		e.DeleteImage(ctx, "1"),
+		e.ImportImage(ctx, ImportSpec{}),
 	}
 	for i, err := range errs {
 		var serr StateError

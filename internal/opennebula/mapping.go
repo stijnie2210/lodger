@@ -24,9 +24,13 @@ type diskImage struct {
 	sizeMB     int
 	persistent bool
 	state      string
+	datastore  int
 }
 
-const savedFromKey = "LODGER_SAVED_FROM"
+const (
+	savedFromKey    = "LODGER_SAVED_FROM"
+	importedFromKey = "LODGER_IMPORTED_FROM"
+)
 
 func images(pool *tmpl.Pool, disks map[int]diskImage, user string) []cloud.Image {
 	out := make([]cloud.Image, 0, len(pool.Templates))
@@ -43,17 +47,23 @@ func images(pool *tmpl.Pool, disks map[int]diskImage, user string) []cloud.Image
 			Usable:      true,
 			Limits:      limits(&t.Template, disks),
 		}
-		if from, err := t.Template.GetStr(savedFromKey); err == nil && from != "" {
-			img.SavedFrom = from
+		saved, _ := t.Template.GetStr(savedFromKey)
+		imported, _ := t.Template.GetStr(importedFromKey)
+		if saved != "" || imported != "" {
+			img.SavedFrom, img.ImportedFrom = saved, imported
 			img.Deletable = t.UName == user
 			if id, ok := firstDiskImage(&t.Template); ok {
 				d := disks[id]
 				img.SizeMB = d.sizeMB
+				busy, failed := "Still being saved. It can be used once its disk is copied.", "Saving this image failed. Delete it and save the machine again."
+				if imported != "" {
+					busy, failed = "Still downloading. It can be used once the provider has fetched it.", "Downloading this image failed. Check the address, delete it and try again."
+				}
 				switch d.state {
 				case "LOCKED", "INIT":
-					img.Usable, img.Problem = false, "Still being saved. It can be used once its disk is copied."
+					img.Usable, img.Problem = false, busy
 				case "ERROR":
-					img.Usable, img.Problem = false, "Saving this image failed. Delete it and save the machine again."
+					img.Usable, img.Problem = false, failed
 				}
 			}
 		}
@@ -101,6 +111,43 @@ func savedTemplate(orig *vm.Template, name, from string, imageID, cpu, memoryMB 
 			root.children = append(root.children, vec)
 		}
 	}
+	var b strings.Builder
+	writeElement(&b, root)
+	return b.String()
+}
+
+func importImageTemplate(name, url string) string {
+	root := element{key: "TEMPLATE", children: []element{
+		{key: "NAME", value: name},
+		{key: "PATH", value: url},
+		{key: "TYPE", value: "OS"},
+		{key: "PERSISTENT", value: "NO"},
+		{key: "DEV_PREFIX", value: "vd"},
+		{key: "DESCRIPTION", value: "Imported from " + url},
+	}}
+	var b strings.Builder
+	writeElement(&b, root)
+	return b.String()
+}
+
+func importedTemplate(name, url, user string, imageID int) string {
+	root := element{key: "TEMPLATE", children: []element{
+		{key: "NAME", value: name},
+		{key: "CPU", value: "1"},
+		{key: "VCPU", value: "1"},
+		{key: "MEMORY", value: "1024"},
+		{key: "DESCRIPTION", value: "Imported from " + url},
+		{key: importedFromKey, value: url},
+		{key: "OS", children: []element{{key: "ARCH", value: "x86_64"}}},
+		{key: "DISK", children: []element{{key: "IMAGE_ID", value: strconv.Itoa(imageID)}}},
+		{key: "CONTEXT", children: []element{
+			{key: "NETWORK", value: "YES"},
+			{key: "SSH_PUBLIC_KEY", value: "$USER[SSH_PUBLIC_KEY]"},
+			{key: "SET_HOSTNAME", value: "$NAME"},
+			{key: "USERNAME", value: user},
+			{key: "REPORT_READY", value: "NO"},
+		}},
+	}}
 	var b strings.Builder
 	writeElement(&b, root)
 	return b.String()

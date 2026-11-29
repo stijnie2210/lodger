@@ -533,3 +533,22 @@ func TestFreshMachineIDForSavedImages(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingImages(t *testing.T) {
+	now := time.Date(2026, 11, 29, 18, 0, 0, 0, time.UTC)
+	imports := map[string]*importState{
+		"rocky":  {alias: "images.linuxcontainers.org/rockylinux/9/cloud", kind: cloud.KindVM, since: now},
+		"broken": {alias: "images.linuxcontainers.org/nope", kind: cloud.KindContainer, err: "not found", since: now.Add(-time.Minute)},
+		"old":    {alias: "x", kind: cloud.KindContainer, err: "gone", since: now.Add(-time.Hour)},
+	}
+	got := pendingImages(imports, now)
+	if len(got) != 2 || got[0].Name != "broken" || got[1].Name != "rocky" {
+		t.Fatalf("%+v", got)
+	}
+	if got[1].Usable || got[1].Deletable || !strings.Contains(got[1].Problem, "downloading") || got[1].Kind != cloud.KindVM {
+		t.Errorf("downloading: %+v", got[1])
+	}
+	if !got[0].Deletable || !strings.Contains(got[0].Problem, "not found") {
+		t.Errorf("a failed import can be dismissed: %+v", got[0])
+	}
+}

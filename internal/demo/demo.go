@@ -92,7 +92,7 @@ func (e *Engine) seed(spec cloud.Spec, age time.Duration, failAt int) *entry {
 }
 
 func (e *Engine) Info(ctx context.Context) cloud.EngineInfo {
-	return cloud.EngineInfo{Name: "Demo", ScopeKind: "group", Scope: "demo", Owners: true}
+	return cloud.EngineInfo{Name: "Demo", ScopeKind: "group", Scope: "demo", Owners: true, Import: cloud.ImportFromURL}
 }
 
 func (e *Engine) add(spec cloud.Spec) *entry {
@@ -412,11 +412,43 @@ func (e *Engine) SaveImage(ctx context.Context, id, name string) error {
 	return nil
 }
 
+func (e *Engine) ImportImage(ctx context.Context, spec cloud.ImportSpec) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := cloud.ValidateImport(spec, cloud.ImportFromURL, e.offer()); err != nil {
+		return err
+	}
+	e.nextImg++
+	id := fmt.Sprintf("imported-%d", e.nextImg)
+	if e.savedAt == nil {
+		e.savedAt = map[string]time.Time{}
+	}
+	e.savedAt[id] = e.now().Add(5 * time.Second)
+	e.saved = append(e.saved, cloud.Image{
+		ID:           id,
+		Name:         spec.Name,
+		Description:  "Imported from " + spec.URL,
+		User:         spec.User,
+		CPU:          1,
+		MemoryMB:     1024,
+		Kind:         cloud.KindVM,
+		Usable:       true,
+		Limits:       vmLimits(2252),
+		ImportedFrom: spec.URL,
+		SizeMB:       2252,
+		Deletable:    true,
+	})
+	return nil
+}
+
 func (e *Engine) savedImages() []cloud.Image {
 	out := slices.Clone(e.saved)
 	for i, img := range out {
 		if e.now().Sub(e.savedAt[img.ID]) < 3*time.Second {
 			out[i].Usable, out[i].Problem = false, "Still being saved. It can be used once its disk is copied."
+			if img.ImportedFrom != "" {
+				out[i].Problem = "Still downloading. It can be used once the provider has fetched it."
+			}
 		}
 	}
 	return out
