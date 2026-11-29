@@ -181,3 +181,39 @@ func TestCustomSize(t *testing.T) {
 		t.Errorf("disk below the image: %v", err)
 	}
 }
+
+func TestDisks(t *testing.T) {
+	ctx := context.Background()
+	e := New(t.TempDir(), nil)
+	ms, _ := e.Machines(ctx, false)
+	var id string
+	for _, m := range ms {
+		if m.Name == "web-1" {
+			id = m.ID
+		}
+	}
+	if err := e.AddDisk(ctx, id, 20); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := e.Machine(ctx, id)
+	if len(m.Disks) != 2 || !m.Disks[0].Root || m.Disks[1].SizeMB != 20480 || !m.Disks[1].Removable || m.Disks[1].Device != "/dev/vdb" {
+		t.Fatalf("%+v", m.Disks)
+	}
+	offer, _ := e.Offer(ctx)
+	if offer.Quota.DiskMB.Used != 20480 {
+		t.Errorf("disk quota used: %+v", offer.Quota.DiskMB)
+	}
+	var verr cloud.ValidationError
+	if err := e.AddDisk(ctx, id, 190); !errors.As(err, &verr) {
+		t.Errorf("over the disk quota: %v", err)
+	}
+	if err := e.RemoveDisk(ctx, id, "0"); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("the root disk can't be removed: %v", err)
+	}
+	if err := e.RemoveDisk(ctx, id, m.Disks[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := e.Machine(ctx, id); len(m.Disks) != 1 {
+		t.Errorf("after removing: %+v", m.Disks)
+	}
+}

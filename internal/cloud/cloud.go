@@ -24,6 +24,8 @@ type Engine interface {
 	Delete(ctx context.Context, id string) error
 	Stop(ctx context.Context, id string) error
 	Start(ctx context.Context, id string) error
+	AddDisk(ctx context.Context, id string, sizeGB int) error
+	RemoveDisk(ctx context.Context, id, diskID string) error
 }
 
 type Offer struct {
@@ -120,6 +122,17 @@ type Quota struct {
 	CPU      Limit `json:"cpu"`
 	MemoryMB Limit `json:"memoryMB"`
 	VMs      Limit `json:"vms"`
+	DiskMB   Limit `json:"diskMB"`
+}
+
+type Disk struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SizeMB    int    `json:"sizeMB"`
+	Root      bool   `json:"root"`
+	Removable bool   `json:"removable"`
+	Device    string `json:"device,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 type Spec struct {
@@ -162,6 +175,7 @@ type Machine struct {
 	CPU        int       `json:"cpu"`
 	MemoryMB   int       `json:"memoryMB"`
 	DiskMB     int       `json:"diskMB,omitempty"`
+	Disks      []Disk    `json:"disks"`
 	Image      string    `json:"image"`
 	User       string    `json:"user"`
 	Addresses  []Address `json:"addresses"`

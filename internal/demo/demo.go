@@ -18,6 +18,8 @@ type entry struct {
 	stopAt    time.Time
 	startAt   time.Time
 	failAt    int
+	disks     []cloud.Disk
+	nextDisk  int
 }
 
 const demoUser = "you"
@@ -55,6 +57,7 @@ var demoKey = cloud.ParseAuthorizedKeys("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDe
 const (
 	quotaCPU    = 16
 	quotaMemory = 32768
+	quotaDiskMB = 200 * 1024
 )
 
 func New(home string, now func() time.Time) *Engine {
@@ -166,6 +169,7 @@ func (e *Engine) view(en *entry) cloud.Machine {
 	default:
 		m.Status = cloud.StatusStarting
 	}
+	m.Disks = append([]cloud.Disk{{ID: "0", Name: "Root disk", SizeMB: m.DiskMB, Root: true, Device: "/dev/vda"}}, en.disks...)
 	m.Access = cloud.AccessFor(m)
 	m.Progress = cloud.NewProgress(current, failed, stamps)
 	return m
@@ -184,11 +188,15 @@ func (e *Engine) quota() cloud.Quota {
 		CPU:      cloud.Limit{Max: quotaCPU},
 		MemoryMB: cloud.Limit{Max: quotaMemory},
 		VMs:      cloud.Limit{Unlimited: true},
+		DiskMB:   cloud.Limit{Max: quotaDiskMB},
 	}
 	for _, en := range e.machines {
 		q.CPU.Used += float64(en.machine.CPU)
 		q.MemoryMB.Used += float64(en.machine.MemoryMB)
 		q.VMs.Used++
+		for _, d := range en.disks {
+			q.DiskMB.Used += float64(d.SizeMB)
+		}
 	}
 	return q
 }
@@ -270,6 +278,50 @@ func (e *Engine) power(id string, allowed func(cloud.Status) error, apply func(*
 	}
 	apply(en)
 	return nil
+}
+
+func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	if err := cloud.CanChangeDisks(e.view(en).Status); err != nil {
+		return err
+	}
+	if err := cloud.ValidateDisk(sizeGB, e.quota()); err != nil {
+		return err
+	}
+	en.nextDisk++
+	en.disks = append(en.disks, cloud.Disk{
+		ID:        strconv.Itoa(en.nextDisk),
+		Name:      fmt.Sprintf("data-%d", en.nextDisk),
+		SizeMB:    sizeGB * 1024,
+		Removable: true,
+		Device:    "/dev/vd" + string(rune('a'+len(en.disks)+1)),
+		Note:      "Empty and not formatted yet.",
+	})
+	return nil
+}
+
+func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, ok := e.machines[id]
+	if !ok {
+		return fmt.Errorf("%w: machine %s", cloud.ErrNotFound, id)
+	}
+	if err := cloud.CanChangeDisks(e.view(en).Status); err != nil {
+		return err
+	}
+	for i, d := range en.disks {
+		if d.ID == diskID {
+			en.disks = append(en.disks[:i], en.disks[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: disk %s", cloud.ErrNotFound, diskID)
 }
 
 func (e *Engine) Delete(ctx context.Context, id string) error {

@@ -30,6 +30,8 @@ func New(engine cloud.Engine, assets fs.FS, log *slog.Logger, allowedHosts []str
 	mux.HandleFunc("DELETE /api/machines/{id}", s.remove)
 	mux.HandleFunc("POST /api/machines/{id}/stop", s.power("stop"))
 	mux.HandleFunc("POST /api/machines/{id}/start", s.power("start"))
+	mux.HandleFunc("POST /api/machines/{id}/disks", s.addDisk)
+	mux.HandleFunc("DELETE /api/machines/{id}/disks/{disk}", s.removeDisk)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown endpoint", "")
 	})
@@ -109,6 +111,35 @@ func (s *Server) power(action string) http.HandlerFunc {
 		s.log.Info("machine "+action, "id", id)
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+func (s *Server) addDisk(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SizeGB int `json:"sizeGB"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Send the size of the new disk as sizeGB.", "")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.engine.AddDisk(r.Context(), id, body.SizeGB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("disk added", "id", id, "sizeGB", body.SizeGB)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) removeDisk(w http.ResponseWriter, r *http.Request) {
+	id, disk := r.PathValue("id"), r.PathValue("disk")
+	if err := s.engine.RemoveDisk(r.Context(), id, disk); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("disk removed", "id", id, "disk", disk)
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {

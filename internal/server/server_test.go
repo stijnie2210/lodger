@@ -166,3 +166,35 @@ func TestStopStartEndpoints(t *testing.T) {
 		t.Errorf("cross-site stop: %d", rec.Code)
 	}
 }
+
+func TestDiskEndpoints(t *testing.T) {
+	h := newTestServer(t)
+	var ms []cloud.Machine
+	json.Unmarshal(do(h, "GET", "/api/machines", "", nil).Body.Bytes(), &ms)
+	var id string
+	for _, m := range ms {
+		if m.Status == cloud.StatusRunning {
+			id = m.ID
+		}
+	}
+	if rec := do(h, "POST", "/api/machines/"+id+"/disks", `{"sizeGB":10}`, nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/machines/"+id+"/disks", `{"sizeGB":0}`, nil); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "sizeGB") {
+		t.Errorf("zero GB: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/machines/"+id+"/disks", `{"size":10}`, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("wrong field: %d", rec.Code)
+	}
+	var m cloud.Machine
+	json.Unmarshal(do(h, "GET", "/api/machines/"+id, "", nil).Body.Bytes(), &m)
+	if len(m.Disks) != 2 {
+		t.Fatalf("%+v", m.Disks)
+	}
+	if rec := do(h, "DELETE", "/api/machines/"+id+"/disks/"+m.Disks[1].ID, "", nil); rec.Code != http.StatusAccepted {
+		t.Errorf("remove: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "DELETE", "/api/machines/"+id+"/disks/99", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("missing disk: %d", rec.Code)
+	}
+}

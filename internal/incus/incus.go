@@ -435,3 +435,11 @@ func (e *Engine) remove(id string, running bool) error {
 	}
 	return op.Wait()
 }
+
+func (e *Engine) AddDisk(ctx context.Context, id string, sizeGB int) error {
+	return cloud.StateError{Message: "Extra disks aren't supported on this cloud yet."}
+}
+
+func (e *Engine) RemoveDisk(ctx context.Context, id, diskID string) error {
+	return cloud.StateError{Message: "Extra disks aren't supported on this cloud yet."}
+}
