@@ -147,6 +147,8 @@ Lodger offers the public keys in `~/.ssh/*.pub` and, on OpenNebula, the keys in 
 
 Lodger acts with your cloud credentials, so its API only answers with a token. On first start Lodger makes a random token, keeps it in a file only you can read, and prints a link with it after `#`, a part of the address browsers never send to a server. Opening that link stores the token for that address in your browser and takes it out of the address bar. Other programs and other users on the same computer can reach the port, but not without the token. The demo needs no token, because it has no cloud login to protect. To log every browser out, delete the token file and restart Lodger.
 
+Lodger doesn't use your system's keychain. Your cloud login stays in the file you point it at (`~/.one/one_auth`, your Proxmox token file, your Incus key), and Lodger only reads it at start. Anyone who can read your files can use those credentials. On a shared computer, give each person their own user account and keep the file readable only by you; Lodger warns at start on macOS and Linux when it isn't.
+
 Keep Lodger on localhost, which is the default: over the network the token travels over plain http. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Against web pages you visit while Lodger runs, it only answers requests for its own host name (DNS rebinding), refuses writes that come from another site, can't be put in a frame, and loads no scripts or styles from anywhere but itself.
